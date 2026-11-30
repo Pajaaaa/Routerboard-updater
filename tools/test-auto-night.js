@@ -354,12 +354,15 @@ const since = (n0) => started.slice(n0);
     setS(u, { auto_enable: false }); setS(u3, { auto_enable: false });
     n0 = started.length; await auto.tick(at(2026, 12, 2, 1, 30)); j = since(n0)[0];
     fin(j, () => ({ status: 'failed', error: 'verze po restartu nesedí' })); await auto.tick(at(2026, 12, 2, 5, 0));
-    chk(/2 různých/.test(auto._state().quarantine['7.24.6'] || ''), 'druhý správce se stejnou verzí → karanténa');
-    setS(u3, { auto_enable: true }); const p = auto.planGroup(u3.id, db.getSettings(u3.id), US(u3).groups[0], sec(at(2026, 12, 3, 1, 30)));
-    n0 = started.length; await auto.tick(at(2026, 12, 3, 1, 30));
-    chk(since(n0).length === 0 && Object.keys(p.skipped).some(k => /karanténa/.test(k)), 'verze v karanténě se nenasazuje nikomu (třetí správce)');
+    chk(!auto._state().quarantine['7.24.6'], 'druhý správce se stejnou verzí ještě karanténa není (práh 3 správci / 5 kusů)');
+    setS(u3, { auto_enable: true }); n0 = started.length; await auto.tick(at(2026, 12, 3, 1, 30)); j = since(n0)[0];
+    fin(j, () => ({ status: 'failed', error: 'verze po restartu nesedí' })); await auto.tick(at(2026, 12, 3, 5, 0));
+    chk(/3 různých/.test(auto._state().quarantine['7.24.6'] || ''), 'třetí správce se stejnou verzí → karanténa');
+    const u4 = mkUser(); grp(u4, 'G', [mkDev(u4)]); const p = auto.planGroup(u4.id, db.getSettings(u4.id), US(u4).groups[0], sec(at(2026, 12, 4, 1, 30)));
+    n0 = started.length; await auto.tick(at(2026, 12, 4, 1, 30));
+    chk(since(n0).length === 0 && Object.keys(p.skipped).some(k => /karanténa/.test(k)), 'verze v karanténě se nenasazuje nikomu (čtvrtý správce)');
     auto.unquarantine('7.24.6'); chk(!auto._state().quarantine['7.24.6'] && !auto._state().fails['7.24.6'], 'unquarantine zruší karanténu i počítadlo');
-    await auto.tick(at(2026, 12, 4, 1, 30)); chk(since(n0).length === 1, 'po zrušení karantény třetí správce jede');
+    await auto.tick(at(2026, 12, 5, 1, 30)); chk(since(n0).length === 1, 'po zrušení karantény čtvrtý správce jede');
   });
 
   await scene('VYHODNOCENÍ — historie 40, job bez položek, smazaný a zakázaný účet', async () => {

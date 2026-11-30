@@ -227,12 +227,17 @@ async function partLib() {
   await auto.tick(new Date(next.getTime() + 60e3));
   { const uo = auto._state().users[other.id]; chk(uo.open.length === 0 && !uo.halted && /nevrátilo se/.test((Object.values(uo.failed)[0] || {}).error || ''), 'po opětovném povolení je selhaný kus v evidenci a automat se nezastavil'); }
   // karanténa: text s cizím zařízením
-  { const st = auto._state(); const ver = '7.24.6'; st.fails[ver] = [999]; // jiný správce už na téže verzi selhal
+  { const st = auto._state(); const ver = '7.24.6'; st.fails[ver] = [998, 999]; // dva jiní správci už na téže verzi selhali
     const d9 = mkDev(me.id, { name: 'TAJNE-JMENO-PAJA' }); auto.release(me.id); const us = auto._state().users[me.id];
     const j = db.createJob('x', {}, [d9], me.id); db.updateJobItem(db.getJobItems(j)[0].id, { status: 'failed', error: 'boom', finished_at: db.now() }); db.updateJob(j, { status: 'done', finished_at: db.now() });
     us.open.push({ jobId: j, night: '2026-11-24', group: 'A', targets: { 'v7-long-term': ver }, devs: { [d9]: ver } });
     auto.evaluate(me.id);
-    chk(!!st.quarantine[ver], 'stejná verze selhala dvěma správcům → karanténa');
+    chk(!!st.quarantine[ver], 'stejná verze selhala třem správcům → karanténa');
+    // položka zaseknutá v „checking“, kus přitom na cílové verzi běží → chyba nástroje, verzi se nepřičte
+    { auto.unquarantine(ver); const d8 = mkDev(me.id, { version: ver }), d7 = mkDev(me.id); const stuck = 'položka zůstala ve stavu "checking" po skončení pracovníků — ověř stav zařízení ručně (sken)';
+      const j2 = db.createJob('y', {}, [d8, d7], me.id); for (const i of db.getJobItems(j2)) db.updateJobItem(i.id, { status: 'unknown', error: stuck, finished_at: db.now() }); db.updateJob(j2, { status: 'done', finished_at: db.now() });
+      us.open.push({ jobId: j2, night: '2026-11-25', group: 'A', targets: { 'v7-long-term': ver }, devs: { [d8]: ver, [d7]: ver } }); auto.evaluate(me.id);
+      chk(us.failed[d8] && JSON.stringify(st.failDevs[ver]) === JSON.stringify([d7]), 'zaseknutá položka na cílové verzi se do karantény nepočítá, na staré verzi ano (' + JSON.stringify(st.failDevs[ver]) + ')'); }
     chk(!JSON.stringify(auto.statusFor(db.getUser(other.id))).includes('TAJNE-JMENO-PAJA'), 'BUG: důvod karantény („naposledy <jméno zařízení>“) ukazuje všem uživatelům automatu název cizího zařízení'); // BUG: lib/autoupgrade.js:245 + :331 — h.label v textu, state.quarantine jde každému
     auto.unquarantine(ver); auto.release(me.id); }
   // zakázaný / smazaný uživatel
