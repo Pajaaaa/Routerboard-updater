@@ -66,6 +66,7 @@ node tools/test-review-planner.js || { echo "kontrola oprav plánovače z revize
 node tools/test-review-runner.js || { echo "kontrola oprav runneru z revize selhala"; exit 1; }
 node tools/test-bg-scan.js 2>/dev/null || { echo "kontrola průběžného skenu na pozadí selhala"; exit 1; }
 node tools/test-audit-1204.js > /dev/null 2>&1 || { echo "kontrola oprav z kontroly automatu 4.12. selhala (node tools/test-audit-1204.js)"; exit 1; }
+node tools/test-auto-away.js > /dev/null 2>&1 || { echo "kontrola nepřítomnosti a adres pohledů selhala (node tools/test-auto-away.js)"; exit 1; }
 node tools/test-wifiwave2.js || { echo "kontrola náhrady wifiwave2 selhala"; exit 1; }
 node tools/test-access.js || { echo "kontrola sdíleného přístupu podle APčka selhala"; exit 1; }
 node tools/test-schedule.js || { echo "kontrola souběhu a pořadí uvnitř jobu selhala"; exit 1; }

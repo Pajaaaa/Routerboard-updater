@@ -665,6 +665,16 @@ async function api(req, res, method, p, url) {
     if (method === 'POST' && p === '/api/auto/groups/move') { const mb = await readBody(req); const r = auto.moveGroup(req.user.id, mb && mb.id, mb && mb.dir); if (r.error) return send(res, 400, { error: r.error }); if (r.moved) audit(req, 'automat: pořadí jobů', `„${r.group.name}“ → ${r.order}. místo`); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
     if (method === 'POST' && p === '/api/auto/groups') { const r = auto.saveGroup(req.user.id, await readBody(req), isAdmin(req)); if (r.error) return send(res, 400, { error: r.error }); audit(req, 'automat: job uložen', `„${r.group.name}“, ${r.group.devs.length} zařízení, zpoždění ${r.group.delay_days ?? 'výchozí'}${r.group.enabled ? '' : ', vypnutý'}`); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
     if (method === 'DELETE' && seg[1] === 'groups' && seg[2] && seg.length === 3) { const g = /^\d+$/.test(seg[2]) ? auto.deleteGroup(req.user.id, seg[2]) : null; if (!g) return send(res, 404, { error: 'job neexistuje' }); audit(req, 'automat: job smazán', `„${g.name}“ (#${g.id}, ${g.devs.length} zařízení)`); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
+    if (method === 'POST' && p === '/api/auto/away') {
+      const b = (await readBody(req)) || {};
+      // počet nocí jen jako celé číslo nebo řetězec číslic (true, [5], "1e2" neprojdou); noc z odkazu v e-mailu je volitelná
+      const pn = typeof b.postpone === 'number' ? b.postpone : (typeof b.postpone === 'string' && /^\d{1,3}$/.test(b.postpone) ? Number(b.postpone) : NaN);
+      const r = b.postpone !== undefined ? auto.postpone(me, pn, new Date(), typeof b.night === 'string' ? b.night : (b.night === undefined || b.night === null ? '' : 'x')) : auto.addAway(req.user.id, b.from, b.to);
+      if (r.error) return send(res, 400, { error: r.error });
+      audit(req, 'automat: nepřítomnost zadána', `${r.range.from} až ${r.range.to}${b.postpone !== undefined ? ` (odložení o ${pn} ${pn === 1 ? 'noc' : pn < 5 ? 'noci' : 'nocí'})` : ''}`);
+      return send(res, 200, { ...auto.statusFor(me, isAdmin(req)), awayAdded: r.range });
+    }
+    if (method === 'POST' && p === '/api/auto/away/delete') { const b = (await readBody(req)) || {}; if (auto.delAway(req.user.id, b.from, b.to)) audit(req, 'automat: nepřítomnost zrušena', `${b.from} až ${b.to}`); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
     if (method === 'POST' && p === '/api/auto/skip-night') { const b = (await readBody(req)) || {}; auto.skipNight(me, b.skip !== false); audit(req, b.skip !== false ? 'automat: nejbližší noc vynechána' : 'automat: vynechání noci zrušeno', ''); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
     if (method === 'POST' && p === '/api/auto/test-mail') { try { const tb = (await readBody(req).catch(() => null)) || {}; const to = await auto.testMail(me, tb.to); audit(req, 'automat: zkušební e-mail', to.join(', ')); return send(res, 200, { ...auto.statusFor(me, isAdmin(req)), sent: to.join(', ') }); } catch (e) { return send(res, 502, { error: 'e-mail se nepodařilo odeslat: ' + e.message }); } }
     if (method === 'POST' && p === '/api/auto/release') { auto.release(req.user.id); audit(req, 'automatický upgrade uvolněn po chybě', ''); return send(res, 200, auto.statusFor(me, isAdmin(req))); }
@@ -1292,6 +1302,7 @@ const frameCache = new Map();
 function sseFrame(e2) { let s = frameCache.get(e2); if (!s) { if (frameCache.size > 64) frameCache.clear(); s = `data: ${JSON.stringify(e2)}\n\n`; frameCache.set(e2, s); } return s; }
 
 // ---------- server ----------
+const APP_ROUTE = /^\/(zarizeni|upgrady|automat|spoje|napoveda|nastaveni|sprava|rbdb)(\/\d+)?\/?$/;
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
@@ -1441,7 +1452,16 @@ const server = http.createServer(async (req, res) => {
       return await api(req, res, method, p, url);
     }
     // statika
-    if (p === '/') p = '/index.html';
+    // adresy pohledů aplikace (/zarizeni, /zarizeni/1234, /upgrady/2081, /automat…) podává tatáž stránka; který pohled otevřít, si přečte app.js z adresy
+    if (p === '/' || APP_ROUTE.test(p)) {
+      // <base> ukazuje na kořen aplikace, ať relativní odkazy (style.css, app.js, prehled.html) fungují i z /upgrady/2081
+      const st0 = fs.statSync(path.join(cfg.publicDir, 'index.html'));
+      const etag0 = `W/"i${st0.size.toString(16)}-${Math.floor(st0.mtimeMs).toString(16)}"`;
+      if (req.headers['if-none-match'] === etag0) { res.writeHead(304, { ETag: etag0, 'Cache-Control': 'no-cache' }); return res.end(); }
+      const html = fs.readFileSync(path.join(cfg.publicDir, 'index.html'), 'utf8').replace('<head>', `<head>\n<base href="${cfg.basePath}/">`);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: etag0 });
+      return res.end(html);
+    }
     const file = path.join(cfg.publicDir, path.normalize(p));
     if (!file.startsWith(cfg.publicDir) || !fs.existsSync(file)) return send(res, 404, 'not found');
     const st = fs.statSync(file); if (st.isDirectory()) return send(res, 404, 'not found');

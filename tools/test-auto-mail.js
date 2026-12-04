@@ -231,7 +231,7 @@ async function testAutomat() {
   let a = mailsFor(A);
   chk(a.length === 1 && dec2047(a[0].H.subject) === '[upgrader] dnes v noci půjde 2 zařízení na 7.24.6' && /v noci 24\. 11\. v okně 01:00–04:30/.test(a[0].text), '8 h před oknem přijde oznámení (' + (a[0] && dec2047(a[0].H.subject)) + ')');
   chk(a.length === 1 && a[0].rcpt.join() === 'RCPT TO:<a@x.cz>' && !a[0].headLines.some(l => /^Bcc:/i.test(l)) && S.sessions.every(s => s.cmds.filter(c => /^MAIL FROM/.test(c)).every(c => c === 'MAIL FROM:<upg@example.org>')) && maxLine(a[0]) <= 76, 'název skupiny a zařízení s CRLF / tečkou / „RCPT TO“: obálka ani hlavičky se nezmění');
-  chk(a.length === 1 && /https:\/\/upgrader\.example\/mikrotik\/ \(vlevo Automat\)/.test(a[0].text), 'patička odkazuje na MTU_PUBLIC_URL (bez něj by to bylo http://127.0.0.1:2820/mikrotik)');
+  chk(a.length === 1 && /Stav a nastavení: https:\/\/upgrader\.example\/mikrotik\/automat\s/.test(a[0].text), 'patička odkazuje na MTU_PUBLIC_URL (bez něj by to bylo http://127.0.0.1:2820/mikrotik)');
   chk(a.length === 1 && !/^Stav a nastavení: http:\/\/evil\.example/m.test(a[0].text) && !/^RCPT TO:/m.test(a[0].text), 'víceřádkový název / identita zařízení nepodvrhne v těle vlastní řádky'); // BUG: jméno (identita z routeru) se vkládá i s konci řádků → kdo ovládá router, vloží do hlášení libovolné řádky včetně falešného odkazu
   chk([B, C, Dd, E, F, G].every(u => mailsFor(u).length === 0), 'oznámení nepřijde: auto_mail vypnuté, nic k upgradu, nepovolený den, vynechaná noc, vypnutý automat, zastavený automat');
   await auto.tick(D(17, 30)); await auto.tick(D(23, 0));
@@ -253,7 +253,7 @@ async function testAutomat() {
   }
   const ok = { status: 'done' }, fail = { status: 'failed', error: 'nevrátilo se po restartu' }, unr = { status: 'failed', error: 'nedostupné (SSH timeout)', result: { untouched: true } }, skip = { status: 'skipped', step: 'přeskočí se: konec okna' }, part = { status: 'done', result: { partial: true, hops: 1 } };
   let s1 = await scen('vse-ok', [ok, ok, ok], 25);
-  chk(s1.subj === '[upgrader] „Skupina vse-ok“ 25. 11.: 3 zařízení upgradováno' && /3 v pořádku, 0 chyb, 0 nedostupných, 0 přeskočeno/.test(s1.text) && (s1.text.match(/7\.24\.4 → 7\.24\.6/g) || []).length === 3 && !/Neprovedeno|Chyby|ZASTAVIL/.test(s1.text) && s1.text.includes(`https://upgrader.example/mikrotik/ (Upgrady → #${s1.jobId})`), 'vše v pořádku: předmět, počty, seznam, odkaz na job');
+  chk(s1.subj === '[upgrader] „Skupina vse-ok“ 25. 11.: 3 zařízení upgradováno' && /3 v pořádku, 0 chyb, 0 nedostupných, 0 přeskočeno/.test(s1.text) && (s1.text.match(/7\.24\.4 → 7\.24\.6/g) || []).length === 3 && !/Neprovedeno|Chyby|ZASTAVIL/.test(s1.text) && s1.text.includes(`https://upgrader.example/mikrotik/upgrady/${s1.jobId}`), 'vše v pořádku: předmět, počty, seznam, odkaz na job');
   s1 = await scen('mix', [ok, fail, skip, unr], 25);
   chk(s1.subj === '[upgrader] CHYBY: „Skupina mix“ 25. 11.: 1 chyba, 1 upgradováno, 2 neprovedeno' && /1 v pořádku, 1 chyba, 1 nedostupné, 1 přeskočeno/.test(s1.text) && /POZOR, CHYBY\. Automat pokračoval dál/.test(s1.text) && /Chyby:\r\n {2}mix-1 \(10\.9\.\d+\.\d+\): nevrátilo se po restartu/.test(s1.text) && /Neprovedeno:\r\n {2}mix-2 {2}\(10\.9\.\d+\.\d+\): konec okna\r\n {2}mix-3 {2}\(10\.9\.\d+\.\d+\): nedostupné \(SSH timeout\)\r\n\r\n/.test(s1.text) && !US(s1.u).halted, 'ok + chyba + přeskočeno + nedostupné: CHYBY (' + s1.subj + '), počty sedí s tělem, „Neprovedeno“ má právě přeskočené a nedostupné');
   s1 = await scen('nedostupne', [ok, unr, skip, skip], 25);

@@ -2,7 +2,8 @@
 // Autor: Pavel Vlček, hkfree.org, 2026. .
 // Kód je původní dílo; při přebírání ponech tento blok i patičku s autorem.
 'use strict';
-const BASE = location.pathname.replace(/\/[^/]*$/, '');
+// kořen aplikace: stránku server podává i z adres pohledů (/upgrady/2081), kam ukazuje <base>; bez něj (starší index v keši) se bere adresa stránky
+const BASE = (() => { try { const b = document.querySelector('base[href]'); if (b) return new URL(b.href).pathname.replace(/\/+$/, ''); } catch {} return location.pathname.replace(/\/[^/]*$/, ''); })();
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MB = 1048576;
@@ -121,6 +122,54 @@ try { document.addEventListener('focusout', () => { if (pendingRender) setTimeou
 let devById = new Map(), usersById = new Map(); // indexy nad state.devices / state.users pro vykreslení (find per řádek = O(n²))
 function indexState() { devById = new Map(state.devices.map(d => [d.id, d])); usersById = new Map((state.users || []).map(u => [u.id, u])); }
 let rendering = false, vfMemo = null; // vfInfo se během jednoho vykreslení volá vícekrát (filtr i hlavička s počty) → spočítat jednou
+// ---------- adresy pohledů (4.12.2026) ----------
+// Adresa říká, na co se koukám: /zarizeni, /zarizeni/1234 (detail), /upgrady, /upgrady/2081, /automat… → funguje obnovení stránky,
+// tlačítko zpět a odkaz jde poslat kolegovi nebo dát do e-mailu. Stav → adresa: syncUrl() po každém vykreslení; adresa → stav: applyRoute().
+const ROUTES = { devices: 'zarizeni', jobs: 'upgrady', auto: 'automat', links: 'spoje', help: 'napoveda', settings: 'nastaveni', admin: 'sprava', rbdb: 'rbdb' };
+const ROUTE_VIEW = Object.fromEntries(Object.entries(ROUTES).map(([v, r]) => [r, v]));
+let routing = false, routeReady = false;
+function routePath() {
+  let r = ROUTES[state.view] || ROUTES.devices;
+  if (state.view === 'jobs' && state.job) r += '/' + state.job.job.id;
+  else if (state.view === 'devices' && state.modal && state.modal.type === 'detail' && state.modal.data && state.modal.data.device) r += '/' + state.modal.data.device.id;
+  return `${BASE}/${r}`;
+}
+function parseRoute() { const m = location.pathname.slice(BASE.length).match(/^\/([a-z]+)(?:\/(\d+))?\/?$/); return m && ROUTE_VIEW[m[1]] ? { view: ROUTE_VIEW[m[1]], id: m[2] ? +m[2] : 0 } : null; }
+function syncUrl(replace) {
+  if (!routeReady || routing || !state.authed) return;
+  const want = routePath(); if (location.pathname === want) return;
+  // první zápis po načtení z kořene a srovnání neplatné adresy (smazaný job, lomítko na konci) adresu jen nahradí — jinak by se
+  // tlačítko zpět na takovém záznamu zaseklo; ostatní změny pohledu jdou do historie
+  try { if (parseRoute() && !replace) history.pushState(null, '', want); else history.replaceState(null, '', want + (parseRoute() ? '' : location.search)); } catch {}
+}
+/** otevře, co říká adresa (po načtení, po přihlášení, při zpět/vpřed) */
+async function applyRoute() {
+  if (!state.authed) return; // nepřihlášenému se adresa nechává být — po přihlášení se z ní otevře cíl
+  const r = parseRoute(); routeReady = true; if (!r) return syncUrl(true);
+  routing = true;
+  try {
+    state.view = r.view;
+    if ((r.view === 'admin' || r.view === 'rbdb') && !state.admin) state.view = 'settings'; // pohled, na který účet nemá právo, se srovná na to, co opravdu uvidí
+    if (r.view === 'auto' && !state.autoAllowed) state.view = 'devices';
+    if (state.modal && state.modal.type !== 'detail') state.modal = null; // zpět/vpřed zavírá rozdělané okno (úprava, nový job), ať nevisí nad jiným pohledem
+    if (r.view === 'jobs') { if (r.id) { try { await openJob(r.id); } catch (e) { state.job = null; toast(`job #${r.id}: ${e.message}`, true); } } else state.job = null; }
+    if (r.view === 'devices') { if (r.id) { if (!(state.modal && state.modal.type === 'detail' && state.modal.data.device.id === r.id)) { try { await openDetail(r.id); } catch (e) { toast(`zařízení #${r.id}: ${e.message}`, true); } } } else if (state.modal && state.modal.type === 'detail') state.modal = null; }
+    else if (state.modal && state.modal.type === 'detail') state.modal = null;
+    render();
+  } finally { routing = false; }
+  syncUrl(true); // adresa, kterou nejde otevřít (smazaný job, cizí zařízení), se srovná na to, co je opravdu vidět
+}
+// stránka odložená prohlížečem do paměti (zpět/vpřed mezi celými stránkami) si nesmí držet otevřený proud událostí — šest takových
+// vyčerpá limit spojení na server a aplikace zamrzne; po návratu se proud naváže znovu a stav se načte čerstvý
+try {
+  window.addEventListener('pagehide', () => { try { if (es) { es.close(); es = null; } } catch {} });
+  window.addEventListener('pageshow', (e) => { if (!e.persisted || !state.authed) return; (async () => { try { await loadState(); connectSSE(); render(); } catch {} })(); });
+} catch {}
+try { window.addEventListener('popstate', () => { applyRoute().catch(() => {}); }); } catch {}
+/** kam se po přihlášení vrátit: SSO vrací na kořen, cílová adresa si počká v sessionStorage */
+function rememberTarget() { try { if (parseRoute()) sessionStorage.setItem('mtu_next', location.pathname + location.search); } catch {} }
+function restoreTarget() { try { const n = sessionStorage.getItem('mtu_next'); sessionStorage.removeItem('mtu_next'); if (n && !parseRoute() && n.startsWith(BASE + '/')) history.replaceState(null, '', n); } catch {} }
+
 function render() { indexState(); rendering = true; vfMemo = null; dvMemo = null; try { renderInner(); } finally { rendering = false; vfMemo = null; dvMemo = null; } }
 function renderLive() { if (state.authed && userBusy()) { pendingRender = true; return; } render(); }
 function renderInner() {
@@ -136,7 +185,8 @@ function renderInner() {
       ${state.auth.passwordLogin ? `${state.auth.sso ? '<div class="hint" style="margin:14px 0 6px">nebo účtem</div>' : ''}<form id="loginf"><input type="text" id="un" placeholder="uživatel" autocomplete="username" ${state.auth.sso ? '' : 'autofocus'}><input type="password" id="pw" placeholder="heslo" autocomplete="current-password"><button class="${state.auth.sso ? '' : 'primary'}" style="width:100%">Přihlásit</button></form>
       ${state.auth.registration ? `<details id="regbox" style="margin-top:14px"><summary class="hint">Nemáš účet? Zaregistruj se</summary><form id="regf" style="margin-top:8px"><input type="text" id="run" placeholder="jméno (2–64 znaků)" autocomplete="username"><input type="password" id="rpw" placeholder="heslo (aspoň 8 znaků)" autocomplete="new-password"><input type="password" id="rpw2" placeholder="heslo znovu" autocomplete="new-password"><button style="width:100%">Založit účet a přihlásit</button><div class="hint" style="margin-top:6px">Uvidíš jen zařízení, která si sám přidáš.</div></form></details>` : ''}` : ''}
       ${location.search.includes('sso_error') ? '<div class="banner err">Přihlášení přes SSO se nezdařilo.</div>' : ''}</div>`;
-    const lf = $('#loginf'); if (lf) lf.onsubmit = async (e) => { e.preventDefault(); try { await api('/login', { method: 'POST', body: { username: $('#un').value, password: $('#pw').value } }); resetAuto(); state.authed = true; await loadState(); connectSSE(); render(); } catch (e2) { toast(e2.message, true); } };
+    { const sb = app.querySelector('.ssobtn'); if (sb) sb.onclick = rememberTarget; }
+    const lf = $('#loginf'); if (lf) lf.onsubmit = async (e) => { e.preventDefault(); try { await api('/login', { method: 'POST', body: { username: $('#un').value, password: $('#pw').value } }); resetAuto(); state.authed = true; await loadState(); connectSSE(); render(); await applyRoute(); } catch (e2) { toast(e2.message, true); } };
     const rf = $('#regf'); if (rf) rf.onsubmit = async (e) => { e.preventDefault(); if ($('#rpw').value !== $('#rpw2').value) return toast('hesla se neshodují', true); try { await api('/register', { method: 'POST', body: { username: $('#run').value, password: $('#rpw').value } }); state.authed = true; await loadState(); connectSSE(); render(); toast('účet založen'); } catch (e2) { toast(e2.message, true); } };
     return; }
   const running = state.runner.running;
@@ -159,9 +209,9 @@ function renderInner() {
   on('#gotop', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   on('#gobottom', () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));
   updatePageNav();
-  app.querySelectorAll('nav button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
+  app.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.dataset.view === 'jobs' && state.view === 'jobs') state.job = null; /* druhý klik na Upgrady zavře detail jobu */ state.view = b.dataset.view; render(); });
   app.querySelectorAll('.copyip').forEach(el => el.onclick = () => { try { navigator.clipboard.writeText(el.dataset.ip); toast('IP zkopírována: ' + el.dataset.ip); } catch {} });
-  $('#logout').onclick = async () => { await api('/logout', { method: 'POST' }); resetAuto(); state.authed = false; render(); };
+  $('#logout').onclick = async () => { await api('/logout', { method: 'POST' }); resetAuto(); state.authed = false; routeReady = false; state.job = null; closeModal(); render(); };
   $('#refreshver').onclick = async () => { state.latest = { ...await api('/versions/refresh', { method: 'POST' }), floor: (state.latest || {}).floor }; toast('verze obnoveny'); render(); };
   document.querySelectorAll('#runnerpill [data-job]').forEach(el => el.onclick = () => openJob(+el.dataset.job));
   const va = $('#viewas'); if (va) va.onclick = async (e) => { e.preventDefault(); try { await api('/view-as', { method: 'POST', body: { user: !state.auth.user.asUser } }); location.reload(); } catch (err) { toast(err.message); } };
@@ -1076,6 +1126,12 @@ function autoPanelHtml() {
       ${mail.enabled && mail.error ? `<div class="wide banner warn">Poslední e-mail se nepodařilo odeslat (${dt(mail.error.at)}): ${esc(mail.error.error)}${a.outbox ? ` — ${a.outbox} hlášení čeká na další pokus` : ''}</div>` : ''}
       <div class="wide row"><button class="primary">Uložit</button>${mail.enabled ? '<button type="button" id="automail">Poslat zkušební e-mail</button>' : ''}${a.nextWindow && s.auto_enable && !a.halted && !a.paused ? `<span class="hint">nejbližší okno: ${dt(a.nextWindow)}${skipped ? ' — <b>vynecháno</b>' : `, půjde ${total} zařízení`}${a.startOffsetMin ? ` (tvůj start o ${a.startOffsetMin} min později — starty správců se rozkládají)` : ''}</span>` : ''}</div>
     </form>
+    <div id="autoaway" style="margin-top:12px;border-top:1px solid rgba(128,128,128,.25);padding-top:10px"><b>Nepřítomnost</b> <span class="hint">— noci, kdy automat nemá jet, protože nemůžeš zasáhnout (dovolená, služebka). Platí pro všechny tvé joby; zařízení počkají na první noc po ní.</span>
+      ${a.awayNext ? `<div class="banner warn" style="margin:8px 0">Nejbližší noc se kvůli nepřítomnosti (${awayTxt(a.awayNext)}) vynechá${a.nextWindow ? ` — automat pojede zase ${dt(a.nextWindow)}` : ''}.</div>` : ''}
+      ${(a.away || []).length ? `<div style="margin:6px 0">${a.away.map(r => `<span class="chip" style="margin-right:6px">${awayTxt(r)} <a href="#" data-awaydel="${esc(r.from)}|${esc(r.to)}" title="zrušit">✕</a></span>`).join('')}</div>` : ''}
+      <div class="row" style="margin-top:6px;flex-wrap:wrap"><button type="button" class="small" data-postpone="1">Odložit o den</button><button type="button" class="small" data-postpone="7">Odložit o týden</button>
+        <span class="hint">nebo od</span><input type="date" id="awayfrom" style="width:auto"><span class="hint">do</span><input type="date" id="awayto" style="width:auto"><button type="button" class="small" id="awayadd">Přidat</button></div>
+    </div>
     ${Object.keys(a.quarantine || {}).length ? `<div class="banner warn" style="margin-top:8px">Verze v karanténě (selhaly na 5 zařízeních nebo 3 správcům, automat je nenasazuje nikomu): ${Object.entries(a.quarantine).map(([v, r]) => `<b>${esc(v)}</b> — ${esc(r)}${state.admin ? ` <button class="small" data-unq="${esc(v)}">zrušit karanténu</button>` : ''}`).join('; ')}</div>` : ''}
   </div>
   <div class="row" style="justify-content:space-between;margin:14px 0 6px"><h2 style="margin:0">Moje automatické joby (${groups.length})</h2><button class="primary" id="autognew">+ Nový job</button></div>
@@ -1086,6 +1142,20 @@ function autoPanelHtml() {
   ${(a.history || []).length ? `<div class="panel"><h2>Minulé noci</h2><div class="tablewrap"><table class="cards"><thead><tr><th>noc</th><th>běh</th><th>job</th><th>cíl</th><th>kusů</th><th>v pořádku</th><th>chyby</th><th>nedostupné</th><th>přeskočeno</th></tr></thead><tbody>${a.history.map(h => `<tr><td data-l="noc">${esc(h.night)}</td><td data-l="běh"><a href="#" data-autojob="${h.jobId}">#${h.jobId}</a></td><td data-l="job">${esc(h.group || '')}</td><td data-l="cíl">${esc(Object.values(h.targets || {}).join(', '))}</td><td data-l="kusů">${h.total}</td><td data-l="v pořádku">${h.ok}</td><td data-l="chyby">${h.failed ? `<span class="badge b-err">${h.failed}</span>` : 0}</td><td data-l="nedostupné">${h.unreachable || 0}</td><td data-l="přeskočeno">${h.skipped || 0}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }
 /** force = akce uživatele (překreslit vždy); bez něj jde o obnovu z pozadí, která nesmí přepsat rozepsané pole */
+const awayDay = (k) => { const [y, m, d] = String(k).split('-').map(Number); return `${d}. ${m}.${y !== new Date().getFullYear() ? ' ' + y : ''}`; };
+const awayTxt = (r) => r.from === r.to ? `noc ${awayDay(r.from)}` : `${awayDay(r.from)} – ${awayDay(r.to)}`;
+/** odkaz z večerního e-mailu (…/automat?odlozit=1|7|datum): po přihlášení se zeptá a odloží; parametr z adresy zmizí, ať se to po obnovení neptá znovu */
+async function autoPostponeFromLink() {
+  const sp = new URLSearchParams(location.search); const q = sp.get('odlozit'), noc = sp.get('noc'); if (!q || !state.auto) return;
+  try { history.replaceState(null, '', location.pathname); } catch {}
+  const el = $('#autoaway'); if (el) el.scrollIntoView({ block: 'center' });
+  if (q === 'datum') { const f = $('#awayfrom'); if (f) f.focus(); return toast('vyber, od kdy do kdy automat nemá jet, a dej Přidat'); }
+  const n = +q; if (!Number.isInteger(n) || n < 1 || n > 366) return;
+  const night = /^\d{4}-\d{2}-\d{2}$/.test(noc || '') && !isNaN(Date.parse(noc + 'T12:00:00')) && new Date(noc + 'T12:00:00').getDate() === +noc.slice(8) ? noc : '';
+  const od = night ? ` od noci ${awayDay(night)}` : '';
+  if (!confirm(n === 1 ? `Odložit všechny tvé automatické upgrady o den (${night ? `noc ${awayDay(night)}` : 'nejbližší noc'} se vynechá)?` : `Odložit všechny tvé automatické upgrady o ${n} nocí${od}?`)) return;
+  try { state.auto = await api('/auto/away', { method: 'POST', body: { postpone: n, ...(night ? { night } : {}) } }); state.autoAt = Date.now(); const r = state.auto.awayAdded; toast(r ? `odloženo: ${awayTxt(r)} automat nepojede` : 'odloženo'); drawAuto(true); } catch (e) { toast(e.message, true); }
+}
 function drawAuto(force) {
   const box = $('#autobox'); if (!box) return;
   const ae = document.activeElement;
@@ -1146,6 +1216,10 @@ function drawAuto(force) {
   box.querySelectorAll('[data-gtoggle]').forEach(b => b.onclick = () => { const x = grp(b.dataset.gtoggle); if (x) put('/auto/groups', { method: 'POST', body: { id: x.id, enabled: !x.enabled } }, x.enabled ? 'job vypnut' : 'job zapnut'); });
   box.querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => { const x = grp(b.dataset.gdel); if (x && confirm(`Smazat automatický job „${x.name}“? Zařízení zůstanou, jen se přestanou automaticky upgradovat.`)) put('/auto/groups/' + x.id, { method: 'DELETE' }, 'job smazán'); });
   on('#autorelease', () => put('/auto/release', { method: 'POST' }, 'uvolněno — zařízení se zkusí znovu'));
+  box.querySelectorAll('[data-postpone]').forEach(b => b.onclick = () => put('/auto/away', { method: 'POST', body: { postpone: +b.dataset.postpone } }, +b.dataset.postpone === 1 ? 'odloženo o den' : `odloženo o ${b.dataset.postpone} nocí`));
+  box.querySelectorAll('[data-awaydel]').forEach(x => x.onclick = (e) => { e.preventDefault(); const [from, to] = x.dataset.awaydel.split('|'); put('/auto/away/delete', { method: 'POST', body: { from, to } }, 'nepřítomnost zrušena'); });
+  on('#awayadd', () => { const f = $('#awayfrom').value, t = $('#awayto').value || f; if (!f) return toast('vyber datum, od kdy automat nemá jet', true); put('/auto/away', { method: 'POST', body: { from: f, to: t } }, 'nepřítomnost uložena'); });
+  autoPostponeFromLink();
   on('#autoskip', () => { const a = state.auto; const sk = a.skipped !== undefined ? !!a.skipped : !!(a.nextNight && a.skipNight === a.nextNight); put('/auto/skip-night', { method: 'POST', body: { skip: !sk } }, sk ? 'noc vrácena' : 'nejbližší noc se vynechá'); });
   // zkušební e-mail jde na adresu, která je právě v poli (i neuložená)
   on('#automail', async () => { try { const r = await api('/auto/test-mail', { method: 'POST', body: { to: f.elements.auto_mail_to.value } }); state.auto = r; state.autoAt = Date.now(); toast('zkušební e-mail odeslán na ' + r.sent); drawAuto(true); } catch (e) { toast(e.message, true); } });
@@ -1234,7 +1308,7 @@ function renderSettings(m, adminMode = false) {
     });
   }
   const pl = $('#publink'); if (pl) {
-    const linkUrl = (t) => new URL(`zbyva.html?k=${encodeURIComponent(t)}`, location.href).href;
+    const linkUrl = (t) => new URL(`zbyva.html?k=${encodeURIComponent(t)}`, document.baseURI).href;
     const drawLink = (t) => { pl.innerHTML = t ? `<div class="row"><input type="text" readonly value="${esc(linkUrl(t))}" style="flex:1;min-width:260px" onclick="this.select()"><button type="button" class="small" id="publink-copy">Kopírovat</button><a class="small" href="${esc(linkUrl(t))}" target="_blank" rel="noopener">Otevřít</a><button type="button" class="small" id="publink-new">Vytvořit nový (starý přestane platit)</button><button type="button" class="small danger" id="publink-off">Zrušit odkaz</button></div>` : `<div class="row"><span>odkaz není vytvořený</span><button type="button" class="small primary" id="publink-new">Vytvořit odkaz</button></div>`;
       on('#publink-copy', async () => { try { await navigator.clipboard.writeText(linkUrl(t)); toast('odkaz zkopírován'); } catch { toast('zkopíruj ručně z pole', true); } });
       on('#publink-new', async () => { if (t && !confirm('Vytvořit nový odkaz? Starý přestane platit všem, kdo ho mají.')) return; try { const r = await api('/public-link', { method: 'POST' }); toast('odkaz vytvořen'); drawLink(r.token); } catch (e) { toast(e.message, true); } });
@@ -1269,7 +1343,8 @@ try { document.addEventListener('click', async (e) => { const b = e.target && e.
 // zastavení hromadné kontroly (tlačítko v progress baru; bar se kreslí i tickerem, proto delegace na document)
 try { document.addEventListener('click', async (e) => { const b = e.target && e.target.closest && e.target.closest('#checkcancel'); if (!b) return; b.disabled = true; try { const r = await api('/scan/cancel', { method: 'POST', body: {} }); if (!r.cancelled) toast('žádná kontrola neběží'); } catch (e2) { toast(e2.message, true); } }); } catch {}
 function closeModal() { state.modal = null; renderModal(); }
-function renderModal() {
+function renderModal() { try { renderModalInner(); } finally { syncUrl(); } }
+function renderModalInner() {
   let bg = $('#modalbg');
   if (!state.modal) { if (bg) bg.remove(); return; }
   if (!bg) { bg = document.createElement('div'); bg.id = 'modalbg'; bg.className = 'modal-bg'; document.body.appendChild(bg); bg.onclick = (e) => { if (e.target === bg) closeModal(); }; }
@@ -1650,8 +1725,9 @@ const bootStep = (pct, text, next) => { try { if (window.bootStep) window.bootSt
 (async () => {
   bootStep(35, 'ověřuji přihlášení…', 50);
   try { const w = await api('/whoami'); state.authed = w.authed; state.netHint = w.netHint || '192.0.2'; state.auth = { build: w.build || null, sso: w.sso, passwordLogin: w.passwordLogin, registration: w.registration, user: w.user, userdb: w.userdb || { enabled: false }, serverStartedAt: w.serverStartedAt || 0, sourceIp: w.sourceIp || (window.MTU_LOCAL || {}).sourceIp || '', draining: !!w.draining, drainJobs: w.drainJobs || [] }; } catch { state.authed = false; }
-  if (state.authed) { bootStep(55, 'načítám zařízení a joby…', 96); await loadState(); bootStep(98, 'vykresluji…'); connectSSE(); }
+  if (state.authed) { bootStep(55, 'načítám zařízení a joby…', 96); await loadState(); bootStep(98, 'vykresluji…'); connectSSE(); restoreTarget(); }
   render();
+  await applyRoute();
   setInterval(() => { if (state.authed && state.view === 'devices' && !state.modal) refreshAgo(); }, 60000);
   setInterval(() => { if (state.authed && state.view === 'auto' && !state.autoEdit) { state.autoAt = 0; loadAuto(); } }, 60000); // plán noci a stav jobů se mění i bez události // dřív celé překreslení seznamu každou minutu
   // běžící hromadná kontrola: každou sekundu jen přepsat progress bar (uplynulý čas, odhad), ne celý seznam
