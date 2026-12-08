@@ -45,5 +45,33 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   let threw = false; try { await payRebootDebt(devId, { exec: async () => { throw new Error('timeout'); } }); } catch { threw = true; }
   check(threw && rebootDebt.get(devId).length === 1, 'nepovedené zapnutí dluh nechává na příště');
   check(/payRebootDebt\(id, c\)/.test(fs.readFileSync(path.join(__dirname, '../lib/scanner.js'), 'utf8')), 'sken dluh splácí');
+  // 5) kontrola 8.12.2026: skripty se zapínají po živém spojení položky (žádné nové SSH), zastaralý dluh se uklízí, detekce brute-force pravidel
+  {
+    const { settleRebootDebt } = require('../lib/runner');
+    const mk = () => { const cmds = []; return { cmds, closed: false, exec: async (x) => { cmds.push(x); return ''; }, close() { this.closed = true; } }; };
+    const list = [{ kind: 'scheduler', name: 'firmware', disabled: false }];
+    let connects = 0; const fresh = mk(); const connect = async () => { connects++; return fresh; };
+    const live = mk(); rebootDebt.set(devId, []);
+    let restore = await Runner.prototype.pauseOwnRebootScripts.call({}, live, connect, list, () => {}, () => {}, devId);
+    check(rebootDebt.get(devId).length === 1, 'vypnutí skriptu se zapíše jako dluh');
+    await restore(live);
+    check(connects === 0 && live.cmds.some(x => /name="firmware"\] disabled=no/.test(x)) && rebootDebt.get(devId).length === 0, 'zapnutí zpět jde po živém spojení položky, bez nového SSH');
+    const dead = mk(); restore = await Runner.prototype.pauseOwnRebootScripts.call({}, dead, connect, list, () => {}, () => {}, devId); dead.closed = true;
+    await restore(dead);
+    check(connects === 1 && fresh.cmds.length === 1 && rebootDebt.get(devId).length === 0, 'mrtvé spojení → nové připojení jako dřív');
+    const broken = mk(); restore = await Runner.prototype.pauseOwnRebootScripts.call({}, broken, connect, list, () => {}, () => {}, devId); broken.exec = async () => { throw new Error('spojení uzavřeno'); };
+    await restore(broken);
+    check(connects === 2 && rebootDebt.get(devId).length === 0, 'chyba na živém spojení → zkusí se nové');
+    check(/restoreOwnReboots\(c\)[^\n]*\n\s*try \{ c && c\.close\(\); \} catch \{\}/.test(src), 'položka zapíná skripty před zavřením spojení');
+    rebootDebt.set(devId, [{ kind: 'scheduler', name: 'firmware' }]);
+    check(settleRebootDebt(devId, [{ kind: 'scheduler', name: 'firmware', disabled: true }]) === false && rebootDebt.get(devId).length === 1, 'skript stále vypnutý → dluh zůstává');
+    check(settleRebootDebt(devId, undefined) === false && rebootDebt.get(devId).length === 1, 'sken bez seznamu skriptů dluh nemaže');
+    check(settleRebootDebt(devId, [{ kind: 'scheduler', name: 'firmware', disabled: false }]) === true && rebootDebt.get(devId).length === 0, 'skript už zapnutý (správcem) → dluh se uklidí');
+    rebootDebt.set(devId, [{ kind: 'scheduler', name: 'pryc' }]);
+    check(settleRebootDebt(devId, []) === true && rebootDebt.get(devId).length === 0, 'skript na zařízení už není → dluh se uklidí');
+    const scn = fs.readFileSync(path.join(__dirname, '../lib/scanner.js'), 'utf8');
+    check(/settleRebootDebt\(id, info\.reboot_scripts\)/.test(scn) && /db\.audit\('systém', 'vlastní restart zařízení se nepodařilo zapnout zpět'/.test(scn), 'sken uklízí zastaralý dluh a nepovedené zapnutí píše do Auditu');
+    check(/dst-port~"22" action=add-src-to-address-list disabled=no/.test(fs.readFileSync(path.join(__dirname, '../lib/inspect.js'), 'utf8')), 'detekce brute-force pravidel SSH porovnává dst-port jako řetězec');
+  }
   console.log(bad ? `\n${bad} kontrol selhalo` : '\nvše OK'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
