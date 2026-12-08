@@ -906,7 +906,7 @@ async function api(req, res, method, p, url) {
       for (const a of all) {
         const so = a.admins.find(x => x.role === 'SO') || a.admins[0] || null;
         const ownerAcct = so ? db.getUserByUserdbUid(so.id) : null;
-        const aps = a.aps.map(ap => { const list = results.get(ap.id) || []; const asg = assignedOwner(ap.id, so); return { id: ap.id, name: ap.name, active: ap.active, address: ap.address, total: list.length, members: list.filter(d => d.member).length, imported: allDevs.filter(d => d.userdb_ap_id === ap.id).length, owner: asg ? `${asg.userdb_nick || asg.name} (přiděleno)` : '' }; });
+        const aps = a.aps.map(ap => { const list = results.get(ap.id) || []; const asg = assignedOwner(ap.id, so); return { id: ap.id, name: ap.name, active: ap.active, adminInactive: ap.adminInactive, address: ap.address, total: list.length, members: list.filter(d => d.member).length, imported: allDevs.filter(d => d.userdb_ap_id === ap.id).length, owner: asg ? `${asg.userdb_nick || asg.name} (přiděleno)` : '' }; });
         areasOut.push({ id: a.id, name: a.name, role: '', admins: a.admins.map(x => `${x.nick} (${x.id}, ${x.role})`).join(', '), owner: so ? `${so.nick} (${so.id})${ownerAcct ? '' : ' — účet vznikne'}` : '— bez správce → ' + acct.name, aps });
       }
       return send(res, 200, { linked: true, all: true, user: { id: acct.id, name: acct.name }, admin: { id: acct.userdb_uid, nick: acct.userdb_nick || acct.name, email: acct.email }, areas: areasOut, lastImport: userdbImports.get(-1) || null });
@@ -914,7 +914,7 @@ async function api(req, res, method, p, url) {
     // správce: prostý seznam oblastí a APček (bez počítání zařízení) pro dialog přidělení APček uživateli
     if (method === 'GET' && p === '/api/userdb/areas' && isAdmin(req)) {
       const all = await userdb.areas();
-      return send(res, 200, all.map(a => ({ id: a.id, name: a.name, admins: a.admins.map(x => `${x.nick} (${x.role})`).join(', '), aps: a.aps.map(ap => ({ id: ap.id, name: ap.name, active: ap.active })) })));
+      return send(res, 200, all.map(a => ({ id: a.id, name: a.name, admins: a.admins.map(x => `${x.nick} (${x.role})`).join(', '), aps: a.aps.map(ap => ({ id: ap.id, name: ap.name, active: ap.active, adminInactive: ap.adminInactive })) })));
     }
     if (method === 'GET' && p === '/api/userdb/me') {
       const w = await userAreas(acct);
