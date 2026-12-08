@@ -1185,7 +1185,7 @@ function drawAuto(force) {
     const rows = () => [...box.querySelectorAll('#autogrows tr[data-txt]')];
     const filt = () => { const q = (e.q || '').toLowerCase(); rows().forEach(r => { const ap = r.dataset.ap; r.hidden = (!!q && !r.dataset.txt.includes(q)) || (!!e.ap && (e.ap === '\u0000' ? !!ap : ap !== e.ap)); }); head(); };
     const qi = $('#autogq'); qi.oninput = () => { e.q = qi.value; filt(); };
-    const api_ = $('#autogap'); api_.onchange = () => { e.ap = api_.value; filt(); };
+    const api_ = $('#autogap'); api_.onchange = () => { e.ap = api_.value; filt(); }; markApInactive();
     qi.onkeydown = (ev) => { if (ev.key === 'Enter') ev.preventDefault(); };
     box.querySelectorAll('[data-gdev]').forEach(c => c.onchange = () => { const id = +c.dataset.gdev; if (c.checked) e.sel.add(id); else e.sel.delete(id); cnt(); });
     const bulk = (v) => { rows().filter(r => !r.hidden).forEach(r => { const c = r.querySelector('[data-gdev]'); c.checked = v; const id = +c.dataset.gdev; if (v) e.sel.add(id); else e.sel.delete(id); }); cnt(); };
@@ -1227,6 +1227,18 @@ function drawAuto(force) {
   box.querySelectorAll('[data-autojob]').forEach(x => x.onclick = (e) => { e.preventDefault(); Promise.resolve().then(() => openJob(+x.dataset.autojob)).catch(er => toast('job #' + x.dataset.autojob + ': ' + er.message, true)); });
 }
 /** stav automatu je per účet — při odhlášení / přihlášení / změně pohledu se musí zahodit */
+/** správce nástroje: ve filtru APček editoru jobu jsou APčka s neaktivním správcem (userdb spravce_neaktivni) tučně a se značkou ⚠
+ *  (tučné písmo v rozbalovacím seznamu některé prohlížeče ignorují, značka je vidět vždy); seznam z userdb se načte jednou */
+function markApInactive() {
+  if (!state.admin) return;
+  if (!state.apInactive) {
+    if (!state.apInactiveReq) state.apInactiveReq = api('/userdb/areas').then(areas => { state.apInactive = new Set(areas.flatMap(a => a.aps.filter(ap => ap.adminInactive).map(ap => ap.id))); markApInactive(); }).catch(() => { state.apInactiveReq = null; });
+    return;
+  }
+  const sel = $('#autogap'); if (!sel) return;
+  const names = new Set(state.devices.filter(d => state.apInactive.has(Number(d.userdb_ap_id || 0))).map(d => d.userdb_ap || ''));
+  for (const o of sel.options) if (o.value && names.has(o.value) && !o.dataset.inact) { o.dataset.inact = '1'; o.style.fontWeight = '700'; o.title = 'správce tohoto APčka je v userdb vedený jako neaktivní'; o.textContent += ' ⚠'; }
+}
 function resetAuto() { state.autoOpen = null; state.autoSig = undefined; state.auto = null; state.autoAt = 0; state.autoEdit = null; state.autoDraft = null; state.autoErr = ''; state.autoSaving = false; }
 function loadAuto() {
   // změna seznamu zařízení nebo jobů = plán na stránce je zastaralý, keš neplatí
