@@ -184,7 +184,8 @@ function networkStatsCompute() {
   // stejně jako přehled po oblastech: bez duplicit podle sériového čísla (stejný kus pod jinou IP, dup_of) — jinak „celkem“ nesedí
   const devs = db.listDevices().filter(d => d.managed && !d.dup_of);
   const busy = new Set(runner.busyDeviceIds());
-  const st = { total: devs.length, upToDate: 0, needs: 0, stayV6: 0, unreachable: 0, unreachableToday: 0, upgrading: busy.size, hold: 0, never: 0, dead: 0, deadToday: 0 };
+  let autoP = { ready: 0, waiting: 0 }; try { autoP = auto.networkPending(); } catch (e) { console.error('stats automat:', e.message); }
+  const st = { total: devs.length, upToDate: 0, needs: 0, stayV6: 0, unreachable: 0, unreachableToday: 0, upgrading: busy.size, autoReady: autoP.ready, autoWaiting: autoP.waiting, hold: 0, never: 0, dead: 0, deadToday: 0 };
   const day0 = Math.floor(new Date(new Date().setHours(0, 0, 0, 0)).getTime() / 1000);
   const sc = settingsByOwner();
   for (const d of devs) {
