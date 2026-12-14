@@ -189,6 +189,7 @@ async function partLib() {
   const started = []; auto.configure({ pool: { draining: false, isDeviceBusy: () => false, startOrQueue: (j) => started.push(j) }, notify: () => {} }); V.refreshLatest = async () => {};
   for (const g of [...groupsOf(me.id)]) auto.deleteGroup(me.id, g.id); for (const g of [...groupsOf(other.id)]) auto.deleteGroup(other.id, g.id);
   db.setUserSettings(me.id, { auto_enable: true }); db.setUserSettings(other.id, { auto_enable: true });
+  db.updateDevice(d[1], { parent_id: d[0] }); // B visí pod A → jdou po sobě (nesouvisející skupiny automat pouští souběžně)
   const gA = sg({ name: 'A', deviceIds: [d[0]] }).group, gB = sg({ name: 'B', deviceIds: [d[1]] }).group, gE = sg({ name: 'Prázdná', deviceIds: [d[2]] }).group;
   sg({ id: gB.id, name: 'B', deviceIds: [d[1], d[2]] });
   auto.saveGroup(other.id, { name: 'O', deviceIds: [f1] });

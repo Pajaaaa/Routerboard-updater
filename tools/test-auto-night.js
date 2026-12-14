@@ -224,6 +224,7 @@ const since = (n0) => started.slice(n0);
     const e0 = mkUser(); let n0 = started.length;
     await auto.tick(T); chk(since(n0).length === 0 && !US(e0).lastNight, 'účet bez skupin: nic, noc se neeviduje');
     const u = mkUser(); const a = mkDev(u), b = mkDev(u), c = mkDev(u), d = mkDev(u, { version: '7.24.6' }), m = mkDev(u);
+    db.updateDevice(c.id, { parent_id: a.id }); // B visí pod A → souvisí, smí jen po něm (nesouvisející skupiny jdou souběžně, viz scéna SOUBĚH)
     const g1 = grp(u, 'A', [a, b]), g2 = grp(u, 'B', [c]), g3 = grp(u, 'Hotovo', [d]), g4 = grp(u, 'Ruční', [m]);
     const manual = db.createJob('ruční', {}, [m.id], u.id); // kus už čeká v ručním jobu uživatele
     for (const g of [g1, g2, g3, g4]) auto.saveGroup(u.id, { id: g.id, name: g.name, enabled: false, deviceIds: g.devs });
@@ -276,7 +277,7 @@ const since = (n0) => started.slice(n0);
   // =====================================================================================================================
   await scene('RESTART SERVERU uprostřed noci (znovu načtený modul nad stejným DATA_DIR)', async () => {
     const T = at(2026, 11, 24, 1, 30);
-    const u = mkUser(); const a = mkDev(u), b = mkDev(u), c = mkDev(u); grp(u, 'A', [a, b]); grp(u, 'B', [c]);
+    const u = mkUser(); const a = mkDev(u), b = mkDev(u), c = mkDev(u); db.updateDevice(c.id, { parent_id: b.id }); grp(u, 'A', [a, b]); grp(u, 'B', [c]);
     let n0 = started.length; await auto.tick(T); const [j1] = since(n0);
     chk(since(n0).length === 1, 'před restartem běží první job v pořadí');
     reload();
@@ -394,8 +395,37 @@ const since = (n0) => started.slice(n0);
     chk(Object.keys(US(keepU).failed).length === 1 && !US(keepU).halted, 'po vrácení do auto_users je selhaný kus v evidenci');
   });
 
+  await scene('SOUBĚH — nesouvisející skupiny jednoho správce naráz (14.12.2026)', async () => {
+    const T = at(2026, 11, 24, 1, 30);
+    const u = mkUser();
+    // A, B, D, E nezávislé; C visí pod kusem z A (předek přes dvě úrovně); F je rádiový protějšek kusu z B
+    const a1 = mkDev(u), a2 = mkDev(u), b1 = mkDev(u), mid = mkDev(u, { managed: 0 }), c1 = mkDev(u), d1 = mkDev(u), e1 = mkDev(u), f1 = mkDev(u);
+    db.updateDevice(mid.id, { parent_id: a2.id }); db.updateDevice(c1.id, { parent_id: mid.id });
+    db.updateDevice(b1.id, { flags: JSON.stringify({ links: { w60g: [{ remote: 'AA:BB:CC:00:00:01', mac: 'AA:BB:CC:00:00:02' }] } }) });
+    db.updateDevice(f1.id, { flags: JSON.stringify({ links: { w60g: [{ remote: 'AA:BB:CC:00:00:02', mac: 'AA:BB:CC:00:00:01' }] } }) });
+    grp(u, 'A', [a1, a2]); grp(u, 'B', [b1]); grp(u, 'C', [c1]); grp(u, 'F', [f1]); grp(u, 'D', [d1]); grp(u, 'E', [e1]);
+    chk(auto.related([c1.id], [a1.id, a2.id]) && auto.related([f1.id], [b1.id]) && !auto.related([d1.id], [a1.id, a2.id, b1.id]), 'souvislost: předek přes víc úrovní a rádiový protějšek ano, cizí kus ne');
+    const n0 = started.length; await auto.tick(T); const js = since(n0); const names = js.map(j => (db.getJob(j).name.match(/„(.)“/) || [])[1]).join('');
+    chk(names === 'ABD' && US(u).open.length === auto.MAX_AUTO_JOBS, `první tick: až ${auto.MAX_AUTO_JOBS} joby naráz, související C a F přeskočeny (spuštěno ${names})`);
+    chk(js.every(j => db.getJob(j).options.parallel === auto.AUTO_PARALLEL) && auto.AUTO_PARALLEL === 8, 'joby automatu mají 8 pracovníků');
+    chk(!US(u).lastNight && US(u).queue && !US(u).queue.done.includes(US(u).groups.find(g => g.name === 'C').id), 'C a F zůstaly ve frontě, noc není uzavřená');
+    await auto.tick(at(2026, 11, 24, 1, 31)); chk(since(n0).length === 3, 'plno (3 rozjeté) → nic dalšího');
+    fin(js[2], () => 'done'); await auto.tick(at(2026, 11, 24, 1, 32));
+    const n2 = since(n0).map(j => (db.getJob(j).name.match(/„(.)“/) || [])[1]).join('');
+    chk(n2 === 'ABDE', `doběhl D → uvolněné místo dostane E, ne C (pořád souvisí s rozjetým A) ani F (souvisí s B) (${n2})`);
+    fin(js[0], () => 'done'); await auto.tick(at(2026, 11, 24, 1, 33));
+    const n3 = since(n0).map(j => (db.getJob(j).name.match(/„(.)“/) || [])[1]).join('');
+    chk(n3 === 'ABDEC', `doběhl A → přijde C (${n3})`);
+    fin(js[1], () => 'done'); await auto.tick(at(2026, 11, 24, 1, 34));
+    const all = since(n0); const n4 = all.map(j => (db.getJob(j).name.match(/„(.)“/) || [])[1]).join('');
+    chk(n4 === 'ABDECF' && US(u).lastNight === '2026-11-24' && !US(u).queue, `doběhl B → přijde F a noc je vyřízená (${n4})`);
+    chk(new Set(all.flatMap(j => db.getJobItems(j).map(i => i.device_id))).size === 7, 'žádný kus ve dvou jobech');
+    for (const j of all) fin(j, () => 'done'); await auto.tick(at(2026, 11, 24, 1, 40));
+    chk(US(u).open.length === 0 && US(u).history.length === 6, 'všech 6 jobů vyhodnoceno');
+  });
+
   await scene('VYHODNOCENÍ — chyba v jednom jobu a ostatní rozjeté joby téže noci', async () => {
-    const u = mkUser(); const a = mkDev(u), b = mkDev(u), c = mkDev(u); grp(u, 'A', [a]); grp(u, 'B', [b, c]);
+    const u = mkUser(); const a = mkDev(u), b = mkDev(u), c = mkDev(u); db.updateDevice(b.id, { parent_id: a.id }); grp(u, 'A', [a]); grp(u, 'B', [b, c]);
     auto.unquarantine('7.24.6'); // počítadlo selhání z předchozích scén
     const n0 = started.length; await auto.tick(at(2026, 11, 24, 1, 30)); const [ja] = since(n0);
     chk(since(n0).length === 1 && /„A“/.test(db.getJob(ja).name), 'spustí se jen první job v pořadí');
@@ -490,6 +520,34 @@ const since = (n0) => started.slice(n0);
   const realWin = () => { const n = new Date(); return `${hm(new Date(n.getTime() - 60e3))}-${hm(new Date(n.getTime() + 3 * 3600e3))}`; };
   const RS = () => ({ auto_window: realWin(), auto_delay_days: 0, min_release_age_days: 0 });
   const tomorrow = () => new Date(Date.now() + day * 1000);
+
+  await scene('RUNNER — souběh skupin automatu ve skutečném poolu (14.12.2026)', async () => {
+    const u = mkUser(RS());
+    // A a B nesouvisí (každá 2 pomalé kusy), C je rodič kusu z A → smí až po doběhnutí A; D nesouvisí, ale je 4. v pořadí (strop 3)
+    const a1 = mkDev(u), a2 = mkDev(u), b1 = mkDev(u), b2 = mkDev(u), c1 = mkDev(u), d1 = mkDev(u);
+    db.updateDevice(a1.id, { parent_id: c1.id });
+    for (const d of [a1, a2, b1, b2]) live[d.host] = { version: '7.24.6', delay: 900 };
+    for (const d of [c1, d1]) live[d.host] = { version: '7.24.6', delay: 300 };
+    grp(u, 'A', [a1, a2]); grp(u, 'B', [b1, b2]); grp(u, 'C', [c1]); grp(u, 'X', [mkDev(u, { version: '7.24.6' })]); grp(u, 'D', [d1]);
+    const n0 = started.length; const name = (j) => (db.getJob(j).name.match(/„(.)“/) || [])[1];
+    const t0 = Date.now(); let maxRun = 0; const seen = {}; // job → [první a poslední okamžik, kdy běžel]
+    while (Date.now() - t0 < 40000) {
+      await auto.tick(new Date());
+      const run = since(n0).filter(j => rp.runnerOfJob(j));
+      maxRun = Math.max(maxRun, run.length);
+      for (const j of run) { const k = name(j); seen[k] = seen[k] || [Date.now(), 0]; seen[k][1] = Date.now(); }
+      if (US(u).lastNight && !US(u).open.length) break;
+      await sleep(100);
+    }
+    const order = since(n0).map(name).join('');
+    chk(order.length === 4 && order.startsWith('ABD') && order.endsWith('C'), `pořadí spuštění: A, B a D hned, C až po A (${order})`);
+    chk(maxRun >= 2, `ve skutečném poolu běžely joby automatu jednoho správce současně (nejvíc ${maxRun} naráz)`);
+    chk(seen.A && seen.B && seen.B[0] <= seen.A[1], 'A a B se v čase překrývají');
+    chk(seen.A && seen.C && seen.C[0] >= seen.A[1], 'C (rodič kusu z A) začal až po skončení A — nikdy souběžně');
+    chk(since(n0).every(j => db.getJob(j).status === 'done' && db.getJob(j).options.parallel === 8), 'všechny joby doběhly (done) a měly 8 pracovníků');
+    chk(US(u).lastNight === nk(new Date()) || US(u).lastNight === nk(new Date(Date.now() - day * 1000)), 'noc se po posledním jobu uzavřela');
+    chk(US(u).open.length === 0 && US(u).history.length === 4 && !US(u).halted, 'všechny 4 joby vyhodnocené, automat běží dál');
+  });
 
   await scene('RUNNER — cíl jobu, piny, ruční zásah mezi plánem a spuštěním, nedostupný a trvale blokovaný kus', async () => {
     pinMap = { 'v7-long-term': '7.24.5' }; // správce má připnutou starší verzi

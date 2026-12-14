@@ -70,7 +70,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     rebootDebt.set(devId, [{ kind: 'scheduler', name: 'pryc' }]);
     check(settleRebootDebt(devId, []) === true && rebootDebt.get(devId).length === 0, 'skript na zařízení už není → dluh se uklidí');
     const scn = fs.readFileSync(path.join(__dirname, '../lib/scanner.js'), 'utf8');
-    check(/settleRebootDebt\(id, info\.reboot_scripts\)/.test(scn) && /db\.audit\('systém', 'vlastní restart zařízení se nepodařilo zapnout zpět'/.test(scn), 'sken uklízí zastaralý dluh a nepovedené zapnutí píše do Auditu');
+    check(/settleRebootDebt\(id, info\.reboot_scripts\)/.test(scn) && /if \(debtErr && !settled && /.test(scn) && /db\.audit\('systém', 'vlastní restart zařízení se nepodařilo zapnout zpět'/.test(scn), 'sken uklízí zastaralý dluh a nepovedené zapnutí píše do Auditu, jen když skripty zůstaly vypnuté');
     check(/dst-port~"22" action=add-src-to-address-list disabled=no/.test(fs.readFileSync(path.join(__dirname, '../lib/inspect.js'), 'utf8')), 'detekce brute-force pravidel SSH porovnává dst-port jako řetězec');
   }
   console.log(bad ? `\n${bad} kontrol selhalo` : '\nvše OK'); process.exit(bad ? 1 : 0);

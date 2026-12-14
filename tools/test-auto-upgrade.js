@@ -47,8 +47,11 @@ const mkDev = (owner, f = {}) => { const id = db.insertDevice({ host: `10.9.0.${
   chk(auto.windowNow({ auto_window: 'nesmysl' }, NOW) === null, 'nečitelné okno = automat neběží');
   chk(!!auto.validate({ auto_window: '25:00-03:00' }).error && !!auto.validate({ auto_days: '' }).error && !auto.validate({ auto_delay_days: 7, auto_window: '00:30-04:00', auto_days: '1,3' }).error, 'kontrola hodnot formuláře');
   // --- zařízení
-  const leafA = mkDev(me.id, { model: 'SXTsq', board_name: 'SXTsq' }), leafB = mkDev(me.id, { model: 'LHG', board_name: 'LHG' }), leafC = mkDev(me.id, { model: 'LHG', board_name: 'LHG' });
+  // leafB visí pod infra → Kanárci a Zbytek spolu souvisí a jdou po sobě (nesouvisející skupiny automat pouští souběžně — test-auto-night SOUBĚH)
+  let infra0 = 0;
+  const leafA = mkDev(me.id, { model: 'SXTsq', board_name: 'SXTsq' }), leafB = mkDev(me.id, { model: 'LHG', board_name: 'LHG', parent_id: infra0 }), leafC = mkDev(me.id, { model: 'LHG', board_name: 'LHG' });
   const infra = mkDev(me.id, { userdb_member: 0, model: 'CRS', board_name: 'CRS' });
+  db.updateDevice(leafB.id, { parent_id: infra.id }); void infra0;
   const kid = mkDev(me.id, { model: 'Disc', board_name: 'Disc', parent_id: infra.id });
   const v6 = mkDev(me.id, { version: '6.49.10' });
   const dead = mkDev(me.id, { scan_status: 'unreachable' });

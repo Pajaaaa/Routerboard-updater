@@ -905,7 +905,7 @@ function renderHelp(m) {
   ${state.autoAllowed ? `<div class="panel help"><h2>Automat (noční automatický upgrade)</h2>
   <ul class="plain">
     <li>Na stránce <b>Automat</b> si z vlastních zařízení poskládáš <b>joby</b>. Zařízení může být jen v jednom.</li>
-    <li>V nočním okně se joby spouštějí <b>postupně shora dolů</b> — pořadí (prioritu) měníš šipkami ▲▼. Co se do konce okna nestihne, jde další noc znovu od prvního.</li>
+    <li>V nočním okně se joby berou <b>shora dolů</b>, až 3 naráz — souběžně ale jen ty, které spolu nesouvisí (žádný společný rodič, spoj ani PoE); související počká, až předchozí doběhne. Pořadí (prioritu) měníš šipkami ▲▼. Co se do konce okna nestihne, jde další noc znovu od prvního.</li>
     <li>Nová verze se instaluje až po <b>zpoždění</b> od chvíle, kdy ji MikroTik zveřejnil v kanálu (ne od data sestavení, které bývá o pár dní starší; výchozí pro všechny joby, u jobu jde nastavit vlastní).</li>
     <li><b>Chyba automat nezastaví.</b> Selhané zařízení se ale samo znovu nezkouší, dokud ho na stránce neuvolníš.</li>
     <li>Večer přijde e-mail, co v noci půjde, ráno jeden souhrn za celou noc včetně chyb.</li>
@@ -1135,7 +1135,7 @@ function autoPanelHtml() {
     ${Object.keys(a.quarantine || {}).length ? `<div class="banner warn" style="margin-top:8px">Verze v karanténě (selhaly na 5 zařízeních nebo 3 správcům, automat je nenasazuje nikomu): ${Object.entries(a.quarantine).map(([v, r]) => `<b>${esc(v)}</b> — ${esc(r)}${state.admin ? ` <button class="small" data-unq="${esc(v)}">zrušit karanténu</button>` : ''}`).join('; ')}</div>` : ''}
   </div>
   <div class="row" style="justify-content:space-between;margin:14px 0 6px"><h2 style="margin:0">Moje automatické joby (${groups.length})</h2><button class="primary" id="autognew">+ Nový job</button></div>
-  ${groups.length > 1 ? '<div class="hint" style="margin-bottom:6px">Joby se v noci spouštějí postupně shora dolů — další začne, až předchozí doběhne. Pořadí (prioritu) změníš šipkami ▲▼; co se do konce okna nestihne, jde další noc znovu od prvního.</div>' : ''}
+  ${groups.length > 1 ? '<div class="hint" style="margin-bottom:6px">Joby se v noci berou shora dolů, až 3 naráz — souběžně jen ty, které spolu nesouvisí (žádný společný rodič, spoj ani PoE); související počká, až předchozí doběhne. Pořadí (prioritu) změníš šipkami ▲▼; co se do konce okna nestihne, jde další noc znovu od prvního.</div>' : ''}
   ${groups.length ? groups.map(g => autoGroupHtml(g, a)).join('') : '<div class="panel hint">Zatím žádný job — dokud si nějaký nevytvoříš, automat nic neupgraduje.</div>'}
   ${free ? `<div class="hint" style="margin:6px 0">Mimo joby zůstává ${free} tvých zařízení — ta se automaticky neupgradují.</div>` : ''}
   ${(a.open || []).length ? `<div class="hint" style="margin-top:6px">Rozjeté joby automatu: ${a.open.map(o => `<a href="#" data-autojob="${o.jobId}">#${o.jobId}</a> „${esc(o.group)}“ (${esc(JOB_PLAIN[o.status] || o.status)})`).join(', ')}. Dokud nedoběhnou, další noc se nic nového nespustí.</div>` : ''}
