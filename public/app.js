@@ -975,7 +975,7 @@ function settingsFields(s, global) {
     <div class="wide row"><button type="button" class="small" id="tracksel-stable">Přepnout všechna moje zařízení na v7 stable</button><button type="button" class="small" id="tracksel-lt">Přepnout všechna moje zařízení na v7 long-term</button><span class="hint">nemění zařízení držená na v6 ani hold</span></div>
     ${pinsHtml}
     <h2>Průběh upgradu</h2>
-    ${f('pause_between_devices_sec', 'pauza mezi zařízeními (s)')}${f('link_wait_min', 'čekání na obnovení spojů (min)')}${f('link_return_pct', 'návrat klientů sektoru (%)')}
+    ${f('pause_between_devices_sec', 'pauza mezi zařízeními (s; po koncovém kusu nejvýš 10)')}${f('link_wait_min', 'čekání na obnovení spojů (min)')}${f('link_return_pct', 'návrat klientů sektoru (%)')}
     <h2>Povolit rizikové (jinak blokováno)</h2>
     ${c('allow_v7_small_flash', 'přechod v6 → v7 na 16 MB flash bez adresáře flash')}
     ${c('allow_v7_routing_migration', 'přechod v6 → v7 s BGP / OSPF / routing filtry / MPLS')}
@@ -1541,7 +1541,7 @@ function renderModalInner() {
         <label class="check"><input type="checkbox" name="precheck" checked> nejdřív zkontrolovat všechna zařízení; při přeskočení/upozornění počkat na potvrzení</label>
         <label>režim<select name="mode"><option value="upload">upload — server nahraje balíčky přes SFTP (doporučeno)</option><option value="router">router — vlastní updater zařízení (potřebuje internet)</option></select></label>
         <label>spustit v (datum i čas; prázdné = hned)<input name="start_at" type="datetime-local" min="${localDt(Date.now())}"></label>
-        <label>pauza mezi zařízeními (s)<input name="pause_sec" type="number" value="${esc(state.settings.pause_between_devices_sec)}"></label>
+        <label>pauza mezi zařízeními (s; po koncovém kusu nejvýš 10)<input name="pause_sec" type="number" value="${esc(state.settings.pause_between_devices_sec)}"></label>
         <label class="check"><input type="checkbox" name="allow_routing_migration"> povolit v6→v7 i s BGP/OSPF/filtry (jen pro tento job)</label>
         <label class="check"><input type="checkbox" name="allow_small_flash"> povolit v6→v7 na 16 MB flash (jen pro tento job)</label>` : `
         <label>spustit v (datum i čas; prázdné = hned)<input name="start_at" type="datetime-local" min="${localDt(Date.now())}"></label>`}
