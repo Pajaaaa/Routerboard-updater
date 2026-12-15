@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<!--
+  MikroTik upgrader — zátěž serveru a sítě během nočních vln automatu (jen správce nástroje).
+  Data: vzorkovač /root/upgrader-wave/sample.js (à 10 s, 00:55–06:05) → /var/log/upgrader-wave/RRRR-MM-DD.csv → api/wave.
+  Autor: Pavel Vlček, hkfree.org, 2026.
+-->
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Pavel Vlček (hkfree.org)">
+<title>Zátěž během vlny — MikroTik upgrader</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .wrap{max-width:1200px;margin:0 auto;padding:18px 16px 40px}
+  h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 2px}
+  .top{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px}
+  .ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  .ctl select{padding:5px 8px;border:1px solid var(--line2);border-radius:var(--r);background:var(--panel);color:var(--ink)}
+  .sum{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+  .sum .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 14px;min-width:130px}
+  .sum .stat b{display:block;font-size:20px;line-height:1.15}.sum .stat span{color:var(--muted);font-size:12px}
+  .sum .stat.err b{color:var(--err)}.sum .stat.ok b{color:var(--ok)}
+  .chart{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px 6px;margin:10px 0;position:relative}
+  .chart .sub{color:var(--muted);font-size:12px;margin:0 0 4px}
+  .chart svg{display:block;width:100%;height:auto;overflow:visible}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin:2px 0 0}
+  .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:3px;margin-right:5px}
+  .legend b{color:var(--ink);font-weight:600;margin-left:4px;font-variant-numeric:tabular-nums}
+  .axis text{font-size:10px;fill:var(--muted)}.axis line{stroke:var(--line)}
+  .cross{stroke:var(--muted);stroke-dasharray:3 3;pointer-events:none}
+  .jobs{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin:10px 0}
+  .jobs svg{display:block;width:100%;height:auto}
+  .jobs text{font-size:10px;fill:var(--ink)}
+  #tip{font-size:12px;color:var(--muted);min-height:16px;font-variant-numeric:tabular-nums}
+  #login{display:none;margin:30px auto;max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+  #login input{width:100%;margin:4px 0 10px;padding:6px 8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>Zátěž serveru a sítě během noční vlny</h1><a href="./">← zpět do upgraderu</a></div>
+  <p class="muted" style="margin:0">Vzorek každých 10 s mezi 00:55 a 06:05. Slouží k ověření, že souběh upgradů nezatěžuje server ani páteř.</p>
+  <form id="login"><b>Přihlášení</b><div id="lerr" class="muted"></div>
+    <label>jméno<input name="name" autocomplete="username"></label><label>heslo<input name="password" type="password" autocomplete="current-password"></label><button>Přihlásit</button></form>
+  <div class="ctl"><label>noc <select id="night"></select></label><span id="tip"></span></div>
+  <div id="main"></div>
+</div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const hm = (t) => new Date(t * 1000).toLocaleTimeString('cs', { hour: '2-digit', minute: '2-digit' });
+const hms = (t) => new Date(t * 1000).toLocaleTimeString('cs');
+const fmt = (v, d = 1) => v == null || !Number.isFinite(v) ? '–' : v.toLocaleString('cs', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+let D = null, hoverFns = [];
+const W = 1100, PADL = 44, PADR = 10;
+
+async function load(night) {
+  const r = await fetch('api/wave' + (night ? '?night=' + encodeURIComponent(night) : ''), { credentials: 'same-origin' });
+  if (r.status === 401) { $('#login').style.display = 'block'; $('#main').innerHTML = ''; return; }
+  if (r.status === 403) { $('#main').innerHTML = '<p class="muted">Tahle stránka je jen pro správce nástroje.</p>'; return; }
+  if (!r.ok) { $('#main').innerHTML = `<p class="muted">chyba ${r.status}</p>`; return; }
+  $('#login').style.display = 'none';
+  D = await r.json();
+  $('#night').innerHTML = D.nights.map(n => `<option ${n === D.night ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  render();
+}
+$('#night').onchange = () => load($('#night').value);
+$('#login').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = Object.fromEntries(new FormData(e.target));
+  const r = await fetch('api/login', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  if (!r.ok) { $('#lerr').textContent = 'špatné jméno nebo heslo'; return; }
+  load();
+};
+
+const col = (name) => { const i = D.cols.indexOf(name); return i < 0 ? [] : D.rows.map(r => r[i]); };
+const stats = (a) => { const v = a.filter(x => x != null).sort((x, y) => x - y); if (!v.length) return { avg: null, max: null, p95: null }; return { avg: v.reduce((s, x) => s + x, 0) / v.length, max: v[v.length - 1], p95: v[Math.floor(v.length * 0.95)] }; };
+
+/** čárový graf: series = [{ name, data, color, unit, digits }], opts { title, sub, max (strop osy), unit } */
+function chart(opts, series) {
+  const H = 170, PT = 8, PB = 20, T = col('cas'); const t0 = T[0], t1 = T[T.length - 1];
+  const all = series.flatMap(s => s.data.filter(x => x != null));
+  let ymax = opts.max || Math.max(1, ...all); if (opts.cap) { const st = stats(all); ymax = Math.min(ymax, Math.max(st.p95 * 2.5, 1)); }
+  const nice = (m) => { const p = Math.pow(10, Math.floor(Math.log10(m))); const f = m / p; return [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 6, 8, 10].find(k => f <= k) * p; }; ymax = opts.max || nice(ymax);
+  const x = (t) => PADL + (t - t0) / Math.max(1, t1 - t0) * (W - PADL - PADR), y = (v) => PT + (1 - Math.min(v, ymax) / ymax) * (H - PT - PB);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = ymax * i / 4; g += `<line x1="${PADL}" x2="${W - PADR}" y1="${y(v)}" y2="${y(v)}"/><text x="${PADL - 6}" y="${y(v) + 3}" text-anchor="end">${fmt(v, v < 10 ? 1 : 0)}</text>`; }
+  for (let t = Math.ceil(t0 / 1800) * 1800; t <= t1; t += 1800) g += `<line x1="${x(t)}" x2="${x(t)}" y1="${PT}" y2="${H - PB}"/><text x="${x(t)}" y="${H - 6}" text-anchor="middle">${hm(t)}</text>`;
+  let paths = '';
+  for (const s of series) {
+    let d = '', pen = false;
+    s.data.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(T[i]).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+    paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.4" stroke-linejoin="round"/>`;
+    if (s.lost) s.data.forEach((v, i) => { if (v == null) paths += `<line x1="${x(T[i])}" x2="${x(T[i])}" y1="${PT}" y2="${H - PB}" stroke="var(--err)" stroke-width="1"/>`; });
+  }
+  const id = 'c' + (hoverFns.length);
+  const leg = series.map((s, i) => { const st = stats(s.data); return `<span><i style="background:${s.color}"></i>${esc(s.name)} <span class="muted">ø ${fmt(st.avg, s.digits ?? 1)} · max ${fmt(st.max, s.digits ?? 1)}${s.unit ? ' ' + s.unit : ''}</span><b id="${id}v${i}"></b></span>`; }).join('');
+  hoverFns.push((i) => { const cr = $('#' + id + ' .cross'); if (i == null) { cr.style.display = 'none'; series.forEach((s, k) => $('#' + id + 'v' + k).textContent = ''); return; }
+    cr.style.display = ''; cr.setAttribute('x1', x(T[i])); cr.setAttribute('x2', x(T[i]));
+    series.forEach((s, k) => $('#' + id + 'v' + k).textContent = s.data[i] == null ? (s.lost ? 'ztráta' : '–') : fmt(s.data[i], s.digits ?? 1) + (s.unit ? ' ' + s.unit : '')); });
+  return `<div class="chart" id="${id}"><h2>${esc(opts.title)}</h2><p class="sub">${esc(opts.sub || '')}</p>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.title)}"><g class="axis">${g}</g>${paths}<line class="cross" y1="${PT}" y2="${H - PB}" style="display:none"/><rect class="hit" x="${PADL}" y="0" width="${W - PADL - PADR}" height="${H}" fill="transparent"/></svg>
+    <div class="legend">${leg}</div></div>`;
+}
+
+function jobsStrip() {
+  const T = col('cas'); if (!D.jobs.length || !T.length) return ''; const t0 = T[0], t1 = T[T.length - 1];
+  const x = (t) => PADL + (Math.max(t0, Math.min(t1, t)) - t0) / Math.max(1, t1 - t0) * (W - PADL - PADR);
+  const owners = [...new Set(D.jobs.map(j => j.owner))]; const pal = ['#2f6fdb', '#1f9d6b', '#c2681c', '#8a4fd1', '#b0344a', '#5b7a1e'];
+  // řádky: joby jednoho správce se skládají pod sebe, aby se nepřekrývaly
+  const lanes = []; const place = (j) => { for (let i = 0; i < lanes.length; i++) if (lanes[i] <= j.from) { lanes[i] = j.to || t1; return i; } lanes.push(j.to || t1); return lanes.length - 1; };
+  const rows = D.jobs.map(j => ({ j, lane: place(j) })); const RH = 15, H = lanes.length * RH + 6;
+  const bars = rows.map(({ j, lane }) => { const a = x(j.from), b = x(j.to || t1), c = pal[owners.indexOf(j.owner) % pal.length]; const nm = (j.name.match(/„([^“]*)“/) || [, j.name])[1];
+    return `<g><title>#${j.id} ${esc(j.owner)}: ${esc(j.name)} — ${hm(j.from)}–${j.to ? hm(j.to) : 'běží'}</title><rect x="${a}" y="${lane * RH + 3}" width="${Math.max(2, b - a)}" height="${RH - 3}" rx="2" fill="${c}" opacity=".85"/>${b - a > 60 ? `<text x="${a + 4}" y="${lane * RH + 12}" fill="#fff" style="fill:#fff">${esc(nm.slice(0, Math.floor((b - a) / 6)))}</text>` : ''}</g>`; }).join('');
+  return `<div class="jobs"><h2>Joby v této noci (${D.jobs.length})</h2><svg viewBox="0 0 ${W} ${H}">${bars}</svg>
+    <div class="legend">${owners.map((o, i) => `<span><i style="background:${pal[i % pal.length]};height:9px;vertical-align:-1px"></i>${esc(o || '?')} (${D.jobs.filter(j => j.owner === o).length})</span>`).join('')}</div></div>`;
+}
+
+function render() {
+  hoverFns = [];
+  if (!D.night || !D.rows.length) { $('#main').innerHTML = '<p class="muted">Zatím žádná data — vzorkovač zapisuje jen v noci (00:55–06:05).</p>'; return; }
+  const act = col('polozky_aktivni'), cpu = col('cpu_pct'), mcpu = col('mtu_cpu_pct'), rss = col('mtu_rss_mb'), tx = col('ens3_tx_kbps').map(v => v == null ? null : v / 1000), rx = col('ens3_rx_kbps').map(v => v == null ? null : v / 1000);
+  const pings = D.cols.filter(c => c.startsWith('ping_')); const lost = pings.reduce((n, c) => n + col(c).filter(v => v == null).length, 0), pingN = pings.length * D.rows.length;
+  const sa = stats(act), sc = stats(cpu), sm = stats(mcpu), sr = stats(rss), st = stats(tx);
+  const tile = (v, l, cls = '') => `<div class="stat ${cls}"><b>${v}</b><span>${l}</span></div>`;
+  $('#main').innerHTML = `<div class="sum">
+      ${tile(fmt(sa.max, 0), `nejvíc kusů naráz (ø ${fmt(sa.avg)})`)}
+      ${tile(fmt(sc.avg, 0) + ' %', `CPU stroje, průměr (max ${fmt(sc.max, 0)} %)`)}
+      ${tile(fmt(sm.max, 0) + ' %', `CPU upgraderu, špička (ø ${fmt(sm.avg, 0)} % jednoho jádra)`)}
+      ${tile(fmt(sr.max, 0) + ' MB', 'paměť upgraderu, špička')}
+      ${tile(fmt(st.avg) + ' Mbit/s', `odchozí provoz, průměr (p95 ${fmt(st.p95)})`)}
+      ${tile(lost + ' / ' + pingN.toLocaleString('cs'), 'ztracených pingů', lost ? 'err' : 'ok')}
+    </div>` + jobsStrip()
+    + chart({ title: 'Rozpracovaná zařízení', sub: 'kolik kusů upgrader právě zpracovává, kolik se z nich restartuje a kolik má otevřených SSH spojení' },
+      [{ name: 'rozpracováno', data: act, color: '#2f6fdb', digits: 0 }, { name: 'z toho v restartu', data: col('polozky_restart'), color: '#c2681c', digits: 0 }, { name: 'SSH spojení', data: col('mtu_ssh'), color: '#8a8f98', digits: 0 }])
+    + chart({ title: 'CPU', sub: 'celý stroj (2 jádra = 100 %) a služba upgraderu (100 % = jedno jádro)', max: 100 },
+      [{ name: 'stroj', data: cpu, color: '#8a4fd1', unit: '%', digits: 0 }, { name: 'upgrader', data: mcpu, color: '#2f6fdb', unit: '%', digits: 0 }])
+    + chart({ title: 'Provoz na vnitřním rozhraní (ens3)', sub: 'odchozí = nahrávání balíčků do zařízení; osa je oříznutá, ojedinělé špičky (např. noční záloha) najdeš v hodnotě „max“', cap: true },
+      [{ name: 'odchozí', data: tx, color: '#1f9d6b', unit: 'Mbit/s' }, { name: 'příchozí', data: rx, color: '#c2681c', unit: 'Mbit/s' }])
+    + chart({ title: 'Odezva sítě (ping)', sub: 'brána, dvě páteřní adresy a venkovní brána; červená svislá čára = ztracený ping', cap: true },
+      pings.map((c, i) => ({ name: c.slice(5), data: col(c), color: ['#2f6fdb', '#1f9d6b', '#c2681c', '#8a4fd1'][i % 4], unit: 'ms', lost: true })))
+    + chart({ title: 'Paměť služby upgraderu', sub: `volná paměť stroje se v noci držela mezi ${fmt(Math.min(...col('mem_avail_mb').filter(v => v != null)), 0)} a ${fmt(stats(col('mem_avail_mb')).max, 0)} MB` },
+      [{ name: 'upgrader', data: rss, color: '#2f6fdb', unit: 'MB', digits: 0 }]);
+  // společný kurzor přes všechny grafy
+  const T = col('cas'); const t0 = T[0], t1 = T[T.length - 1];
+  for (const r of document.querySelectorAll('.chart .hit')) {
+    r.onmousemove = (e) => { const b = r.getBoundingClientRect(); const t = t0 + (e.clientX - b.left) / b.width * (t1 - t0);
+      let i = Math.round((t - t0) / Math.max(1, t1 - t0) * (T.length - 1)); i = Math.max(0, Math.min(T.length - 1, i));
+      hoverFns.forEach(f => f(i)); $('#tip').textContent = hms(T[i]) + ' — ' + (D.jobs.filter(j => j.from <= T[i] && (j.to || 1e12) >= T[i]).map(j => (j.name.match(/„([^“]*)“/) || [, '#' + j.id])[1]).join(', ') || 'žádný job'); };
+    r.onmouseleave = () => { hoverFns.forEach(f => f(null)); $('#tip').textContent = ''; };
+  }
+}
+load();
+</script>
+</body>
+</html>

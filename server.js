@@ -636,6 +636,23 @@ async function api(req, res, method, p, url) {
   // statistika celé sítě (jen počty, bez cizích detailů) — proužek nahoře pro všechny
   if (method === 'GET' && p === '/api/stats') return send(res, 200, networkStats());
   if (method === 'GET' && p === '/api/progress') return send(res, 200, await networkProgress());
+  // zátěž serveru a sítě během nočních vln (15.12.2026): CSV vzorkovače /root/upgrader-wave/sample.js (à 10 s), stránka zatez.html — jen správce
+  if (method === 'GET' && p === '/api/wave') {
+    if (!adminOnly(req, res)) return;
+    const dir = process.env.MTU_WAVE_DIR || '/var/log/upgrader-wave';
+    let nights = []; try { nights = fs.readdirSync(dir).filter(f => /^\d{4}-\d{2}-\d{2}\.csv$/.test(f)).map(f => f.slice(0, 10)).sort().reverse(); } catch {}
+    const night = String(url.searchParams.get('night') || nights[0] || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(night) || !nights.includes(night)) return send(res, 200, { nights, night: '', cols: [], rows: [], jobs: [] });
+    const lines = fs.readFileSync(path.join(dir, night + '.csv'), 'utf8').split('\n').filter(Boolean);
+    const cols = lines[0].split(',');
+    // čas jako epocha (s), ostatní čísla; ztracený ping („X“) = null
+    const rows = lines.slice(1).map(l => l.split(',')).filter(a => a.length === cols.length).map(a => a.map((v, i) => i === 0 ? Math.round(new Date(v.replace(' ', 'T')).getTime() / 1000) : (v === '' || v === 'X' ? null : Number(v))));
+    const t0 = rows.length ? rows[0][0] : 0, t1 = rows.length ? rows[rows.length - 1][0] : 0;
+    const nick = new Map(db.listUsers().map(u => [u.id, u.userdb_nick || String(u.name || '').split('@')[0]]));
+    const jobs = db.listJobs(400).filter(j => (j.started_at || j.created_at) <= t1 && (j.finished_at || t1) >= t0 && (j.started_at || j.created_at) >= t0 - 3600)
+      .map(j => ({ id: j.id, name: j.name, owner: nick.get(j.owner_id) || '', from: j.started_at || j.created_at, to: j.finished_at || 0, auto: !!(j.options && j.options.auto) })).sort((a, b) => a.from - b.from);
+    return send(res, 200, { nights, night, cols, rows, jobs });
+  }
   // seznamy z plánovače pro nápovědu (vždy odpovídají kódu)
   if (method === 'GET' && p === '/api/rules') return send(res, 200, { noV7: NO_V7.map(r => ({ hw: r.hw, why: r.why, src: r.src, hard: !!r.hard })), knownBad: KNOWN_BAD.map(r => ({ hw: r.hw, versions: r.versions, why: r.why || r.warn || r.firmwareWarn })), globalBad: Object.entries(GLOBAL_BAD).map(([v, why]) => ({ version: v, why })) });
 
