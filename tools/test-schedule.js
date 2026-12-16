@@ -159,12 +159,14 @@ console.log('pracovníci v runneru (stubovaný upgrade):');
   // pauza mezi kusy (15.12.2026): po koncovém kusu nejvýš 10 s, po infrastruktuře plná nastavená
   {
     const origSleep = Runner.prototype.interruptibleSleep;
-    Runner.prototype.interruptibleSleep = async function () { await sleep(5); };
+    let quietSeen = 0; // společný klid po infrastruktuře (16.12.2026): zrychlený test ho hned ruší, jen ověří, že se nastavil
+    Runner.prototype.interruptibleSleep = async function () { const ld = this.lead || this; if (ld.quietUntil > Date.now()) { quietSeen = Math.max(quietSeen, ld.quietUntil - Date.now()); ld.quietUntil = 0; } await sleep(5); };
     const jp = db.createJob('pauzy', { parallel: 1, precheck: false, pause_sec: 60 }, [C1, C2, SWITCH, ROUTER], 1);
     pool.start(jp);
     for (let i = 0; i < 200 && (pool.runnerOfJob(jp) || ['queued', 'running'].includes(db.getJob(jp).status)); i++) await sleep(30);
     Runner.prototype.interruptibleSleep = origSleep;
     const pz = db.getLog(jp).map(l => l.msg).filter(m => /^Pauza /.test(m)).map(m => +m.match(/\d+/)[0]);
+    chk('po infrastruktuře se nastavil společný klid jobu (~60 s)', quietSeen > 50000 && quietSeen <= 60000, quietSeen + ' ms');
     chk('všechny 4 kusy hotové', db.getJobItems(jp).every(i => i.status === 'done'), db.getJobItems(jp).map(i => i.status).join());
     chk('pauzy: po dvou koncových kusech 10 s, po switchi (infra) plných 60 s, po posledním žádná', pz.join() === '10,10,60', pz.join());
     const jq = db.createJob('pauzy krátké', { parallel: 1, precheck: false, pause_sec: 3 }, [C1, C2], 1);

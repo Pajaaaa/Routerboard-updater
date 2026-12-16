@@ -12,7 +12,7 @@ check(Runner.bridgeStpChanges([]).length === 0 && Runner.bridgeStpChanges(null).
 check(Runner.bridgeStpChanges([B('b', 'RSTP')]).length === 1, 'velikost písmen nevadí');
 (async () => {
   const log = [], cmds = [];
-  const fake = { list: async () => [B('bridge', 'rstp'), B('bridge1', 'none'), B('x y', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) return 'STP|bridge|ether1|root-port|false|true|in-bridge\nSTP|bridge|wlan1|designated-port|true|true|in-bridge\nSTP|x y|ether2|designated-port|true|true|in-bridge\n'; cmds.push(cmd); return ''; } };
+  const fake = { list: async () => [B('bridge', 'rstp'), B('bridge1', 'none'), B('x y', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) return 'STP|bridge|ether1|root-port|false|true|in-bridge\nSTP|bridge|wlan1|designated-port|true|true|in-bridge\nSTP|x y|ether2|designated-port|true|true|in-bridge\nSTP|END\n'; cmds.push(cmd); return ''; } };
   const r = Object.create(Runner.prototype);
   await r.disableBridgeStp(fake, (lv, m) => log.push(lv + ': ' + m), (m) => log.push('warn: ' + m), { bridge_stp_off: true }, false);
   check(cmds.length === 1 && cmds[0] === '/interface bridge set [find name="bridge"] protocol-mode=none', 'pošle se jen set na bridge s rstp: ' + cmds.join(' | '));
@@ -35,7 +35,7 @@ check(Runner.bridgeStpChanges([B('b', 'RSTP')]).length === 1, 'velikost písmen 
   check(log.length === 1 && /nic k vypnutí/.test(log[0]), 'už none = jen poznámka');
   // pojistka proti smyčce (11.11.2026 Lhota1)
   const P = (bridge, iface, role, edge, fwd, status = 'in-bridge') => `STP|${bridge}|${iface}|${role}|${edge}|${fwd}|${status}`;
-  const run = async (portsOut, dry = false) => { cmds.length = 0; log.length = 0; await r.disableBridgeStp({ list: async () => [B('bridge', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) { if (portsOut instanceof Error) throw portsOut; return portsOut; } cmds.push(cmd); return ''; } }, (lv, m) => log.push(m), (m) => log.push(m), { bridge_stp_off: true }, dry); };
+  const run = async (portsOut, dry = false, noEnd = false) => { cmds.length = 0; log.length = 0; await r.disableBridgeStp({ list: async () => [B('bridge', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) { if (portsOut instanceof Error) throw portsOut; return noEnd ? portsOut : portsOut + '\nSTP|END\n'; } cmds.push(cmd); return ''; } }, (lv, m) => log.push(m), (m) => log.push(m), { bridge_stp_off: true }, dry); };
   // switch čp96: root, dvě vlákna k sousedům s RSTP (sfp9, sfp11 ne-edge), ostatní porty edge nebo neaktivní
   await run([P('bridge', 'ether1', '', '', '', 'inactive'), P('bridge', 'ether2', 'designated-port', 'true', 'true'), P('bridge', 'sfp9', 'designated-port', 'false', 'true'), P('bridge', 'sfp11', 'designated-port', 'false', 'true')].join('\n'));
   check(cmds.length === 0 && log.length === 1 && /nechávám zapnuté.*sfp9, sfp11.*sousedé s RSTP/.test(log[0]), 'dva porty se sousedy s RSTP (switch čp96) = nevypíná se: ' + log.join(' | '));
@@ -45,6 +45,10 @@ check(Runner.bridgeStpChanges([B('b', 'RSTP')]).length === 1, 'velikost písmen 
   check(cmds.length === 0 && /nepropouští/.test(log[0] || ''), 'aktivní port, který nepropouští = nevypíná se');
   await run([P('bridge', 'ether1', 'root-port', 'false', 'true'), P('bridge', 'wlan1', 'designated-port', 'true', 'true'), P('bridge', 'ether3', 'disabled-port', 'false', 'false'), P('jiny', 'ether5', 'alternate-port', 'false', 'false')].join('\n'));
   check(cmds.length === 1 && /protocol-mode=none/.test(cmds[0]) && log.some(l => /vypnuto RSTP/.test(l)), 'sektor: jeden soused s RSTP na uplinku, zbytek edge = vypne se (cizí bridge se nepočítá)');
+  await run('action timed out - try again, if error continues contact MikroTik support', false, true);
+  check(cmds.length === 0 && /nejde přečíst/.test(log[0] || ''), 'chybová hláška místo výpisu portů (bez značky konce) = nevypíná se');
+  await run('', false, true);
+  check(cmds.length === 0 && /nejde přečíst/.test(log[0] || ''), 'prázdný výstup sondy = nevypíná se');
   await run('STP|ERR\n');
   check(cmds.length === 0 && /nejde přečíst/.test(log[0] || ''), 'stav portů nejde přečíst = nevypíná se');
   await run(new Error('timeout'));
@@ -54,7 +58,7 @@ check(Runner.bridgeStpChanges([B('b', 'RSTP')]).length === 1, 'velikost písmen 
   await run([P('bridge', 'sfp9', 'designated-port', 'false', 'true'), P('bridge', 'sfp11', 'designated-port', 'false', 'true')].join('\n'), true);
   check(cmds.length === 0 && log.length === 1 && !/DRY RUN/.test(log[0]), 'dry run s pojistkou: jen poznámka, žádné „vypnulo by se“');
   // revize 21.11.2026: switch/router bez rádia si RSTP nechává, kus s rádiem se chová jako dřív
-  const withInfo = async (info) => { cmds.length = 0; log.length = 0; await r.disableBridgeStp({ list: async () => [B('bridge', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) return ''; cmds.push(cmd); return ''; } }, (lv, m) => log.push(m), (m) => log.push(m), { bridge_stp_off: true }, false, info); };
+  const withInfo = async (info) => { cmds.length = 0; log.length = 0; await r.disableBridgeStp({ list: async () => [B('bridge', 'rstp')], exec: async (cmd) => { if (cmd === Runner.STP_PORTS_CMD) return 'STP|END'; cmds.push(cmd); return ''; } }, (lv, m) => log.push(m), (m) => log.push(m), { bridge_stp_off: true }, false, info); };
   const noLinks = { stations: [], aps: [], w60g: [], wifi: [], cap: null };
   await withInfo({ flags: { wireless: 0, w60g: 0, wifi: 0 }, links: noLinks });
   check(cmds.length === 0 && /nemá žádné rádio/.test(log[0] || ''), 'switch/router bez rádia: RSTP zůstává');

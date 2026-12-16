@@ -35,7 +35,7 @@ check(ch.length === 1 && ch[0].skip && /žádná zapnutá/.test(ch[0].desc), 'je
   const r = Object.create(Runner.prototype);
   const S = { snmp_enable: true, snmp_addresses: '10.107.0.0/16' };
   await r.setupSnmp(fake, (lv, m) => log.push(m), (m) => log.push('warn: ' + m), S, false);
-  check(cmds.length === 2 && cmds[0] === '/snmp set enabled=yes' && /community set/.test(cmds[1]), 'ostrý běh pošle oba příkazy: ' + cmds.join(' | '));
+  check(cmds.length === 2 && cmds[1] === '/snmp set enabled=yes' && /community set/.test(cmds[0]), 'ostrý běh pošle oba příkazy: ' + cmds.join(' | '));
   cmds.length = 0; log.length = 0;
   await r.setupSnmp(fake, (lv, m) => log.push(m), (m) => log.push('warn: ' + m), S, true);
   check(cmds.length === 0 && log.some(l => /DRY RUN SNMP/.test(l)), 'dry run jen vypíše');
