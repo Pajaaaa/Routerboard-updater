@@ -8,11 +8,11 @@ process.env.DATA_DIR = DATA; process.env.MTU_SECRET = 'test-secret-1234567890'; 
 const db = require('../lib/db');
 const ros = require('../lib/ros');
 // falešný rodič: tabulka MAC na portu, sousedé, ping
-const P = { hosts: [], neigh: [], ping: '0', fail: '' };
+const P = { hosts: [], neigh: [], ping: '0', fail: '', bport: [{ interface: 'ether10', bridge: 'bridge1' }] };
 class FakeClient {
   constructor(o) { this.o = o; }
   async connect() { if (P.fail) throw new Error(P.fail); }
-  async list(menu) { return menu === '/interface bridge host' ? P.hosts : menu === '/ip neighbor' ? P.neigh : []; }
+  async list(menu) { return menu === '/interface bridge port' ? P.bport : menu === '/interface bridge host' ? P.hosts : menu === '/ip neighbor' ? P.neigh : []; }
   async exec() { return P.ping + '\n'; }
   close() {}
 }
@@ -57,6 +57,9 @@ const MIN = 60000;
   await no('rodič vidí na portu souseda (kus žije s jinou adresou)', /souseda Cube/, dev);
   P.neigh = [{ interface: 'ether1,bridge1', address: '192.0.2.78', identity: 'jiny-port' }]; P.ping = '2';
   await no('kus odpovídá na ping z rodiče', /ping z rodiče/, dev);
+  P.ping = ''; await no('ping z rodiče nejde vyhodnotit', /nejde vyhodnotit/, dev);
+  P.ping = '0'; P.bport = []; await no('port rodiče není v bridgi (routovaný)', /není portem bridge/, dev); P.bport = [{ interface: 'ether10', bridge: 'bridge1' }];
+  busy.add(mips); await no('na témže rodiči se právě zpracovává sourozenec', /na témže rodiči/, dev); busy.clear();
   P.ping = '0'; P.fail = 'connect ETIMEDOUT';
   await no('rodič není dostupný', /nejde ověřit/, dev);
   P.fail = '';
@@ -72,7 +75,7 @@ const MIN = 60000;
   chk(cycles === c0 + 1 && r && r.client === null && /error:ani studený restart přes PoE nepomohl/.test(logs), 'když PoE restart nepomůže: chyba s výzvou k zásahu na místě, žádný další pokus');
   // zdroj: waitCycle záchranu volá jen jednou a pojistky jsou konstanty
   const src = fs.readFileSync(path.join(__dirname, '../lib/runner.js'), 'utf8');
-  chk(/!this\.cancelRequested && !settings\.no_poe_rescue/.test(src) && /POE_RESCUE_MIN_DOWN_MIN = 15/.test(src) && /POE_RESCUE_QUIET_MIN = 10/.test(src), 'waitCycle volá záchranu jen bez no_poe_rescue; limity 15 a 10 min');
+  chk(/!this\.cancelRequested && !this\.skipRequested && !settings\.no_poe_rescue/.test(src) && /POE_RESCUE_MIN_DOWN_MIN = 15/.test(src) && /POE_RESCUE_QUIET_MIN = 10/.test(src), 'waitCycle volá záchranu jen bez no_poe_rescue; limity 15 a 10 min');
   if (bad) { console.error(`PoE záchrana: ${bad} chyb`); process.exit(1); }
   console.log('PoE záchrana OK');
 })().catch((e) => { console.error(e); process.exit(1); }).finally(() => { try { fs.rmSync(DATA, { recursive: true, force: true }); } catch {} });
