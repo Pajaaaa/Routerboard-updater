@@ -698,6 +698,8 @@ async function api(req, res, method, p, url) {
       const b = (await readBody(req)) || {};
       // počet nocí jen jako celé číslo nebo řetězec číslic (true, [5], "1e2" neprojdou); noc z odkazu v e-mailu je volitelná
       const pn = typeof b.postpone === 'number' ? b.postpone : (typeof b.postpone === 'string' && /^\d{1,3}$/.test(b.postpone) ? Number(b.postpone) : NaN);
+      // odkaz z e-mailu je vázaný na účet adresáta: zástup, kterému oznámení chodí v kopii, by jinak odložil svůj automat místo jeho
+      if (b.postpone !== undefined && b.u !== undefined && b.u !== null && Number(b.u) !== Number(req.user.id)) return send(res, 400, { error: 'tenhle odkaz na odložení patří jinému účtu — odložit musí jeho vlastník (nebo si nepřítomnost zadej ručně u sebe)' });
       const r = b.postpone !== undefined ? auto.postpone(me, pn, new Date(), typeof b.night === 'string' ? b.night : (b.night === undefined || b.night === null ? '' : 'x')) : auto.addAway(req.user.id, b.from, b.to);
       if (r.error) return send(res, 400, { error: r.error });
       audit(req, 'automat: nepřítomnost zadána', `${r.range.from} až ${r.range.to}${b.postpone !== undefined ? ` (odložení o ${pn} ${pn === 1 ? 'noc' : pn < 5 ? 'noci' : 'nocí'})` : ''}`);

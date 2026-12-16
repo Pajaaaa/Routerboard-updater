@@ -81,7 +81,7 @@ const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'OK ' : 'FAIL'}
   // --- e-maily a adresy
   const src = fs.readFileSync(path.join(__dirname, '../lib/autoupgrade.js'), 'utf8');
   check(/\$\{cfg\.publicUrl\}\/upgrady\/\$\{l\.jobId\}/.test(src), 'souhrn odkazuje přímo na job (/upgrady/<id>)');
-  check(/automat\?odlozit=1&noc=\$\{key\}`/.test(src) && /automat\?odlozit=7&noc=\$\{key\}`/.test(src) && /automat\?odlozit=datum`/.test(src), 'večerní e-mail má odkazy na odložení');
+  check(/automat\?odlozit=1&noc=\$\{key\}&u=\$\{user\.id\}`/.test(src) && /automat\?odlozit=7&noc=\$\{key\}&u=\$\{user\.id\}`/.test(src) && /automat\?odlozit=datum&u=/.test(src), 'večerní e-mail má odkazy na odložení');
   const srv = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const re = new RegExp(srv.match(/const APP_ROUTE = \/(.+)\/;/)[1]);
   check(['/zarizeni', '/zarizeni/1234', '/upgrady/2081', '/automat', '/spoje', '/sprava/'].every(p => re.test(p)), 'server zná adresy pohledů');

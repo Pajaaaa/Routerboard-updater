@@ -57,6 +57,16 @@ const mk = (host, extra = {}) => { const id = db.insertDevice({ host, port: 22, 
   chk(Runner.parseStpPorts('') === null && Runner.parseStpPorts('action timed out') === null, 'RSTP: výstup bez značky konce = stav neznámý');
   chk(Array.isArray(Runner.parseStpPorts('STP|END')) && Runner.parseStpPorts('STP|END').length === 0, 'RSTP: jen značka konce = bridge bez portů');
   chk(Runner.bridgeStpKeepReason('b', null) !== '', 'RSTP: neznámý stav = nevypínat');
+  // --- čtecí dotazy a v7 zápis lomítky
+  const { RosClient } = require('../lib/ros');
+  chk(RosClient.isReadOnly(':put [/interface get ether1 name]') && !RosClient.isReadOnly('/file/remove [find name="x.npk"]') && !RosClient.isReadOnly('/system package update cancel'), 'isReadOnly: čtení ano, /file/remove a cancel ne');
+  // --- kus, který selhal v jobu jiného správce, se tutéž noc nezkouší znovu; vlastní selhání řeší uvolnění
+  const D = mk('10.9.1.1'); const jA = db.createJob('cizí', {}, [D], uA); db.updateJobItem(db.getJobItems(jA)[0].id, { status: 'failed', error: 'ověření', finished_at: db.now() });
+  chk(db.recentFailedDevices(12, uB).has(D) && !db.recentFailedDevices(12, uA).has(D), 'selhání v cizím jobu se počítá, ve vlastním ne');
+  // --- zkrácený sběr nepřepíše uložené příznaky (topologie, PoE)
+  const src = fs.readFileSync(path.join(__dirname, '../lib/runner.js'), 'utf8');
+  chk((src.match(/keepFlags\(devId, toDeviceFields\(/g) || []).length === 3 && !/\.\.\.toDeviceFields\((fin|after)\), last_scan_at/.test(src), 'krátké sběry po upgradu zachovávají uložené flags');
+  chk(/sameSiteInfra\(raw, other\)/.test(src) && /autoTargetGuard\(p, opt\);/.test(src) && /Runner\.versionBlocked\(next\.to_version\)/.test(src), 'zámek infrastruktury v lokalitě, schválený cíl automatu a karanténa v běžícím jobu jsou zapojené');
   if (bad) { console.error(`revize 16.12.: ${bad} chyb`); process.exit(1); }
   console.log('revize 16.12. OK');
 })().catch((e) => { console.error(e); process.exit(1); }).finally(() => { try { fs.rmSync(DATA, { recursive: true, force: true }); } catch {} });

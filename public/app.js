@@ -1147,7 +1147,7 @@ const awayDay = (k) => { const [y, m, d] = String(k).split('-').map(Number); ret
 const awayTxt = (r) => r.from === r.to ? `noc ${awayDay(r.from)}` : `${awayDay(r.from)} – ${awayDay(r.to)}`;
 /** odkaz z večerního e-mailu (…/automat?odlozit=1|7|datum): po přihlášení se zeptá a odloží; parametr z adresy zmizí, ať se to po obnovení neptá znovu */
 async function autoPostponeFromLink() {
-  const sp = new URLSearchParams(location.search); const q = sp.get('odlozit'), noc = sp.get('noc'); if (!q || !state.auto) return;
+  const sp = new URLSearchParams(location.search); const q = sp.get('odlozit'), noc = sp.get('noc'), lu = sp.get('u'); if (!q || !state.auto) return;
   try { history.replaceState(null, '', location.pathname); } catch {}
   const el = $('#autoaway'); if (el) el.scrollIntoView({ block: 'center' });
   if (q === 'datum') { const f = $('#awayfrom'); if (f) f.focus(); return toast('vyber, od kdy do kdy automat nemá jet, a dej Přidat'); }
@@ -1155,7 +1155,7 @@ async function autoPostponeFromLink() {
   const night = /^\d{4}-\d{2}-\d{2}$/.test(noc || '') && !isNaN(Date.parse(noc + 'T12:00:00')) && new Date(noc + 'T12:00:00').getDate() === +noc.slice(8) ? noc : '';
   const od = night ? ` od noci ${awayDay(night)}` : '';
   if (!confirm(n === 1 ? `Odložit všechny tvé automatické upgrady o den (${night ? `noc ${awayDay(night)}` : 'nejbližší noc'} se vynechá)?` : `Odložit všechny tvé automatické upgrady o ${n} nocí${od}?`)) return;
-  try { state.auto = await api('/auto/away', { method: 'POST', body: { postpone: n, ...(night ? { night } : {}) } }); state.autoAt = Date.now(); const r = state.auto.awayAdded; toast(r ? `odloženo: ${awayTxt(r)} automat nepojede` : 'odloženo'); drawAuto(true); } catch (e) { toast(e.message, true); }
+  try { state.auto = await api('/auto/away', { method: 'POST', body: { postpone: n, ...(night ? { night } : {}), ...(/^\d+$/.test(lu || '') ? { u: +lu } : {}) } }); state.autoAt = Date.now(); const r = state.auto.awayAdded; toast(r ? `odloženo: ${awayTxt(r)} automat nepojede` : 'odloženo'); drawAuto(true); } catch (e) { toast(e.message, true); }
 }
 function drawAuto(force) {
   const box = $('#autobox'); if (!box) return;
