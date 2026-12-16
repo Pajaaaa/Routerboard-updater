@@ -420,7 +420,18 @@ function pwLoginAllowed(req) {
   if (m === 'local') { const sock = req.socket && req.socket.remoteAddress; return !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(sock); }
   return false;
 }
-function clientIp(req) { return (req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(); }
+function clientIp(req) {
+  const sock = (req.socket && req.socket.remoteAddress) || '';
+  // hlavičky X-Real-IP / X-Forwarded-For nastavuje nginx na témže stroji; od kohokoli jiného se neberou (šel by obejít limit pokusů a podvrhnout audit)
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(sock)) return sock;
+  return String(req.headers['x-real-ip'] || String(req.headers['x-forwarded-for'] || '').split(',').pop() || sock).trim();
+}
+setInterval(() => { const t = Date.now(); for (const [k, v] of loginAttempts) if (t - v.t > 2 * 3600e3) loginAttempts.delete(k); }, 3600e3).unref();
+/** nastavení pro odpověď API: tajný odkaz vidí jen správce nástroje */
+const pubSettings = (req, st) => { if (isAdmin(req)) return st; const o = { ...st }; delete o.public_link_token; return o; };
+/** ovládat job (spustit, zrušit, smazat, přeskakovat položky) smí správce nástroje, ten, kdo ho založil, a kdo má přístup ke VŠEM jeho zařízením;
+ *  kdo má v jobu jen některé kusy, job vidí, ale neřídí (16.12.2026) */
+const controlsJob = (req, job) => !!job && (isAdmin(req) || Number(job.owner_id) === Number(req.user.id) || db.getJobItems(job.id).every(it => { const d = db.getDevice(it.device_id); return !d || access.canAccess(req.user.id, d); }));
 
 function validateDevice(d) {
   if (!d.host || !/^[A-Za-z0-9.:_-]+$/.test(d.host)) throw new Error('neplatný host');
@@ -622,7 +633,7 @@ async function api(req, res, method, p, url) {
     if (!latest.fetchedAt) V.refreshLatest().then(() => bus.emit('event', { type: 'latest' })).catch(() => {});
     // ?nodevices=1: jen joby/runner/nastavení (klient si to stahuje při každé události runneru; seznam zařízení se mění zvlášť přes události 'device')
     const noDev = url.searchParams.get('nodevices') === '1';
-    const base = { latest: { ...V.getLatest(req.user.id), floor: pinsFor(null), min: minsFor() }, settings: db.getSettings(req.user.id), settingsOwn: db.getUserSettings(req.user.id), settingsGlobal: isAdmin(req) ? db.getSettings() : undefined, jobs: visJobs(req, 30), runner: runnerStatusFor(req), tracks: TRACKS, scanning: [...scanner.inProgress], checkProg: scanner.checkProgress(req.user.id), discovery: discoveryFor(req), admin: isAdmin(req), autoAllowed: auto.allowed(db.getUser(req.user.id)), user: req.user };
+    const base = { latest: { ...V.getLatest(req.user.id), floor: pinsFor(null), min: minsFor() }, settings: pubSettings(req, db.getSettings(req.user.id)), settingsOwn: db.getUserSettings(req.user.id), settingsGlobal: isAdmin(req) ? db.getSettings() : undefined, jobs: visJobs(req, 30), runner: runnerStatusFor(req), tracks: TRACKS, scanning: [...scanner.inProgress], checkProg: scanner.checkProgress(req.user.id), discovery: discoveryFor(req), admin: isAdmin(req), autoAllowed: auto.allowed(db.getUser(req.user.id)), user: req.user };
     if (noDev) return send(res, 200, base);
     // seznam zařízení správce (2000+ kusů, ~4 MB) se skládá až sekundu — jednou za verzi dat a sdílí se mezi všemi správci; JSON se vkládá hotový
     const devJson = adminDevicesJson(req);
@@ -658,13 +669,13 @@ async function api(req, res, method, p, url) {
 
   // nastavení
   // nastavení: společné (správce) + vlastní přepsání každého uživatele (platí pro jeho joby, skeny a plány)
-  if (method === 'GET' && p === '/api/settings') return send(res, 200, { settings: db.getSettings(req.user.id), own: db.getUserSettings(req.user.id), global: isAdmin(req) ? db.getSettings() : undefined });
+  if (method === 'GET' && p === '/api/settings') return send(res, 200, { settings: pubSettings(req, db.getSettings(req.user.id)), own: db.getUserSettings(req.user.id), global: isAdmin(req) ? db.getSettings() : undefined });
   if (method === 'PUT' && p === '/api/settings/mine') {
     const b = await readBody(req); const err = checkPins(b, true); if (err) return send(res, 400, { error: err });
     { const ab = Object.fromEntries(Object.entries(b || {}).filter(([k]) => auto.KEYS.includes(k))); if (Object.keys(ab).length) { if (!auto.allowed(db.getUser(req.user.id))) { for (const k of Object.keys(ab)) delete b[k]; } else { const v = auto.validate(ab); if (v.error) return send(res, 400, { error: v.error }); Object.assign(b, v.values); } } }
     const before = pinsFor(req.user.id); const own = db.setUserSettings(req.user.id, { ...db.getUserSettings(req.user.id), ...b }); audit(req, 'vlastní nastavení', JSON.stringify(own));
     if (JSON.stringify(before) !== JSON.stringify(pinsFor(req.user.id))) { statsCache.at = 0; progressCache.at = 0; }
-    return send(res, 200, { settings: db.getSettings(req.user.id), own, latest: V.getLatest(req.user.id) });
+    return send(res, 200, { settings: pubSettings(req, db.getSettings(req.user.id)), own, latest: V.getLatest(req.user.id) });
   }
   // volby automatu mají vlastní stránku — „vrátit na společné“ ho nesmí potichu vypnout
   if (method === 'DELETE' && p === '/api/settings/mine') { const keepAuto = Object.fromEntries(Object.entries(db.getUserSettings(req.user.id)).filter(([k]) => auto.KEYS.includes(k))); db.clearUserSettings(req.user.id); if (Object.keys(keepAuto).length) db.setUserSettings(req.user.id, keepAuto); statsCache.at = 0; progressCache.at = 0; audit(req, 'vlastní nastavení zrušeno', ''); return send(res, 200, { settings: db.getSettings(req.user.id), own: db.getUserSettings(req.user.id), latest: V.getLatest(req.user.id) }); }
@@ -1048,6 +1059,8 @@ async function api(req, res, method, p, url) {
     const b = await readBody(req);
     const ranges = String(b.ranges || '').split(/[\s,;]+/).filter(Boolean);
     const creds = String(b.creds || '').split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => { const [username, ...rest] = l.split(/\s+/); let password = rest.join(' '); if (password === '""' || password === "''") password = ''; return { username, password }; }).filter(c => c.username);
+    // zkoušení loginů proti rozsahu: řadový účet nejvýš 5 kombinací (server není nástroj na hádání hesel z důvěryhodné adresy)
+    if (!isAdmin(req) && ranges.length && creds.length > 5) return send(res, 400, { error: 'pro sken rozsahu zadej nejvýš 5 přihlašovacích kombinací' });
     // seznam zařízení: řádky "host[:port] uživatel heslo [název…]" (oddělovač mezera/tab/;, prázdné heslo jako "")
     const entries = [], entryErrors = [];
     String(b.entries || '').split(/\r?\n/).forEach((line, i) => {
@@ -1156,6 +1169,15 @@ async function api(req, res, method, p, url) {
       const b = await readBody(req);
       const f = {};
       for (const k of ['host', 'port', 'username', 'name', 'group_name', 'priority', 'enabled', 'track', 'notes', 'parent_id', 'managed', 'allow_v7', 'ignore_poe', 'ignore_flagged', 'skip_link_check']) if (k in b) f[k] = b[k];
+      // typy (16.12.2026): do DB jen čísla/krátké texty — řetězec v „priority“ nebo „port“ se dřív uložil a vypsal do stránky (uložené XSS)
+      for (const k of ['priority']) if (k in f) { f[k] = parseInt(f[k], 10); if (!Number.isFinite(f[k])) f[k] = 0; }
+      if ('port' in f) { f.port = parseInt(f.port, 10); if (!(f.port > 0 && f.port < 65536)) throw new Error('neplatný port'); }
+      for (const k of ['enabled', 'managed', 'allow_v7', 'ignore_poe', 'ignore_flagged', 'skip_link_check']) if (k in f) f[k] = (f[k] === true || f[k] === 1 || f[k] === '1' || f[k] === 'true') ? 1 : 0;
+      for (const k of ['username', 'name', 'group_name']) if (k in f) f[k] = String(f[k] == null ? '' : f[k]).slice(0, 200);
+      if ('notes' in f) f.notes = String(f.notes == null ? '' : f.notes).slice(0, 4000);
+      if ('host' in f) f.host = String(f.host || '').trim();
+      // změna adresy bez nového hesla by poslala uložené heslo na jiný stroj — smí jen vlastník záznamu (heslo zadal sám) a správce nástroje
+      if (f.host && f.host !== dev.host && !b.password && !isAdmin(req) && Number(dev.owner_id) !== Number(req.user.id)) throw new Error('adresu sdíleného zařízení může změnit jen jeho vlastník nebo správce nástroje (nebo zadej zároveň heslo)');
       if ('owner_id' in b && isAdmin(req)) { f.owner_id = +b.owner_id || 0; if (f.owner_id && !db.getUser(f.owner_id)) throw new Error('vlastník neexistuje'); }
       if ('parent_id' in f) { f.parent_id = +f.parent_id || 0; if (f.parent_id !== dev.parent_id) f.parent_src = f.parent_id ? 'manual' : ''; if (f.parent_id === id || db.descendantIds(id).includes(f.parent_id)) throw new Error('nadřazený prvek nemůže být zařízení samo ani jeho potomek'); if (f.parent_id && f.parent_id !== dev.parent_id && !canSee(req, db.getDevice(f.parent_id))) throw new Error('nadřazený prvek neexistuje'); } // nezměněný rodič může být cizí kus (nalezený automaticky přes rádio/sousedy) — formulář ho posílá zpět, uložení nesmí spadnout (bkralik-HorniPrim 5.11.2026)
       if (f.host || f.port) { validateDevice({ ...dev, ...f }); const ex = db.findDeviceByHost(f.host || dev.host, f.port || dev.port); if (ex && ex.id !== id) throw new Error('jiné zařízení se stejným host:port už existuje'); }
@@ -1184,7 +1206,7 @@ async function api(req, res, method, p, url) {
       db.updateDevice(id, { host_key: '', scan_status: 'unreachable', scan_error: `SSH klíč přegenerován přes ${r.channel}, zařízení se restartuje — za 2–3 min „Zkontrolovat“` });
       audit(req, 'SSH klíč přegenerován', `${raw.host} ${devLabel(raw)} přes ${r.channel}`);
       bus.emit('event', { type: 'devices-changed' });
-      return send(res, 200, { ok: true, channel: r.channel, steps, transcript: (r.transcript || '').slice(-1500) });
+      return send(res, 200, { ok: true, channel: r.channel, steps, transcript: (r.transcript || '').split(String(creds.password || '\u0000')).join('***').replace(/=password=\S*/g, '=password=***').slice(-1500) });
     }
     if (method === 'POST' && seg[2] === 'reset-hostkey') { db.updateDevice(id, { host_key: '', scan_status: 'never', scan_error: '' }); scanner.scanOne(id).catch(() => {}); return send(res, 200, { ok: true }); }
     if (method === 'GET' && seg[2] === 'plan') {
@@ -1266,6 +1288,7 @@ async function api(req, res, method, p, url) {
     if (!ownsJob(req, job)) return send(res, 404, { error: 'job neexistuje' });
     if (method === 'GET' && !seg[2]) return send(res, 200, { job, items: db.getJobItems(id), log: db.getLog(id, parseInt(q.get('after') || '0', 10)) });
     if (method === 'GET' && seg[2] === 'log') return send(res, 200, db.getLog(id, parseInt(q.get('after') || '0', 10)));
+    if (!controlsJob(req, job)) return send(res, 403, { error: 'tento job obsahuje i cizí zařízení — řídit ho smí jen ten, kdo ho založil, nebo správce nástroje' });
     const rj = runner.runnerOfJob(id); // runner, ve kterém job právě běží (null = neběží)
     if (method === 'POST' && seg[2] === 'start') { db.addLog(id, 0, 0, 'info', `Spuštění: ${who(req)}`); audit(req, 'job spuštěn', `#${id} ${job.name}`); const q = runner.startOrQueue(id); return send(res, 200, { ...runnerStatusFor(req), queued: q.queued, behind: q.behind }); }
     if (method === 'POST' && seg[2] === 'precheck') { if (rj) throw new Error('job právě běží'); db.addLog(id, 0, 0, 'info', `Předběžná kontrola na vyžádání: ${who(req)}`); runner.earlyPrecheck(id).catch(e => db.addLog(id, 0, 0, 'warn', 'předběžná kontrola se nepovedla: ' + e.message)); await new Promise(r2 => setTimeout(r2, 50)); return send(res, 200, { ok: true }); }
@@ -1289,6 +1312,7 @@ async function api(req, res, method, p, url) {
   if (seg[0] === 'items' && seg[1] && method === 'POST') {
     const it = db.getJobItem(parseInt(seg[1], 10));
     if (!it || !ownsJob(req, db.getJob(it.job_id))) return send(res, 404, { error: 'položka neexistuje' });
+    if (!controlsJob(req, db.getJob(it.job_id)) && !canSee(req, db.getDevice(it.device_id))) return send(res, 403, { error: 'položka patří cizímu zařízení' });
     if (runner.isItemBusy(it.id)) throw new Error('položka právě běží');
     if (seg[2] === 'skip') { db.updateJobItem(it.id, { status: 'skipped', error: `přeskočeno (${who(req)})`, finished_at: db.now() }); db.addLog(it.job_id, it.id, it.device_id, 'warn', `Položka přeskočena: ${who(req)}`); }
     else if (seg[2] === 'retry') { db.addLog(it.job_id, it.id, it.device_id, 'info', `Položka znovu do fronty: ${who(req)}`); db.updateJobItem(it.id, { status: 'pending', error: '', step: '', started_at: 0, finished_at: 0 }); const j = db.getJob(it.job_id); if (['done', 'cancelled'].includes(j.status)) db.updateJob(it.job_id, { status: 'paused', status_note: 'položka vrácena do fronty', finished_at: 0 }); }
@@ -1328,6 +1352,16 @@ const server = http.createServer(async (req, res) => {
     if (cfg.basePath && p.startsWith(cfg.basePath + '/')) p = p.slice(cfg.basePath.length);
     else if (cfg.basePath && p === cfg.basePath) p = '/';
     const method = req.method;
+    // CSRF (16.12.2026): měnící požadavek z prohlížeče musí přijít z této aplikace. Formulář z jiné subdomény hkfree.org (SameSite=Lax ho
+    // nezastaví) nebo cizí stránka posílá hlavičku Origin s jiným hostem; skripty bez prohlížeče (curl) Origin neposílají a projdou.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && p.startsWith('/api/')) {
+      const hosts = new Set([req.headers.host, req.headers['x-forwarded-host'], (() => { try { return new URL(cfg.publicUrl).host; } catch { return ''; } })()].filter(Boolean).map(h => String(h).toLowerCase()));
+      const origin = req.headers.origin;
+      let bad = false;
+      if (origin) { try { bad = !hosts.has(new URL(origin).host.toLowerCase()); } catch { bad = true; } }
+      else if (/^(cross-site|same-site)$/i.test(req.headers['sec-fetch-site'] || '')) bad = true;
+      if (bad) return send(res, 403, { error: 'požadavek z cizí stránky odmítnut' });
+    }
 
     // původ a verze systému (bez přihlášení)
     if (method === 'GET' && p === '/api/about') return send(res, 200, { ...build, note: `Původní systém pro síť ${build.org}, autor ${build.author}.` });
@@ -1390,6 +1424,7 @@ const server = http.createServer(async (req, res) => {
       if (a.n >= 5 && Date.now() - a.t < 60 * 60e3) return send(res, 429, { error: 'příliš mnoho registrací z této adresy, zkus to za hodinu' });
       const b = await readBody(req);
       const name = String(b.username || '').trim();
+      if (name.includes('@')) return send(res, 400, { error: 'jméno účtu nesmí být e-mailová adresa (ty patří přihlášení přes SSO)' });
       if (!/^[\w.@+-]{2,64}$/.test(name)) return send(res, 400, { error: 'jméno: 2–64 znaků, písmena/číslice/._@+-' });
       if (String(b.password || '').length < 8) return send(res, 400, { error: 'heslo musí mít aspoň 8 znaků' });
       if (db.getUserAuth(name)) return send(res, 409, { error: 'tohle jméno už někdo má' });

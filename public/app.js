@@ -1469,8 +1469,8 @@ function renderModalInner() {
     const d = state.devices.find(x => x.id === md.id); if (!d) return closeModal();
     const adv = state.advanced;
     bg.innerHTML = `<div class="modal"><h2>Upravit ${esc(devLabel(d))}</h2><form id="editf" class="form">
-      <label>IP adresa<input name="host" value="${esc(d.host)}" required></label>${adv ? `<label>port<input name="port" type="number" value="${d.port}"></label>` : `<input type="hidden" name="port" value="${d.port}">`}<label>uživatel<input name="username" value="${esc(d.username)}" required></label><label>nové heslo (prázdné = ponechat)<input name="password" type="password"></label>
-      <label>název<input name="name" value="${esc(d.name)}"></label>${adv ? `<label>priorita<input name="priority" type="number" value="${d.priority}"></label>` : `<input type="hidden" name="priority" value="${d.priority}">`}
+      <label>IP adresa<input name="host" value="${esc(d.host)}" required></label>${adv ? `<label>port<input name="port" type="number" value="${esc(d.port)}"></label>` : `<input type="hidden" name="port" value="${d.port}">`}<label>uživatel<input name="username" value="${esc(d.username)}" required></label><label>nové heslo (prázdné = ponechat)<input name="password" type="password"></label>
+      <label>název<input name="name" value="${esc(d.name)}"></label>${adv ? `<label>priorita<input name="priority" type="number" value="${esc(d.priority)}"></label>` : `<input type="hidden" name="priority" value="${d.priority}">`}
       <label>kanál — na jakou verzi upgradovat<select name="track">${state.tracks.map(t => `<option value="${t}" ${t === d.track ? 'selected' : ''}>${TRACK_LABEL[t] || t}</option>`).join('')}</select></label>
       <input type="hidden" name="stay_v6_init" value="${d.track === 'v6-long-term' ? '1' : '0'}"><label class="check"><input type="checkbox" name="stay_v6" ${d.track === 'v6-long-term' ? 'checked' : ''}> zůstat na v6 (neupgradovat na sedmičku, jen poslední 6.49.x)</label>
       <label>nadřazený prvek (napájí / připojuje toto zařízení)<select name="parent_id">${parentOptions(d.parent_id, d.id)}</select></label>
