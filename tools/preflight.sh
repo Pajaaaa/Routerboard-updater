@@ -14,7 +14,7 @@ for i in $(seq 1 40); do curl -s -o /dev/null http://127.0.0.1:28999/mikrotik/ &
 curl -s -o /dev/null http://127.0.0.1:28999/mikrotik/ || { echo "server nenaběhl:"; cat "$T/server.log"; exit 1; }
 J="$T/cj"
 curl -s -c "$J" -H 'content-type: application/json' -d '{"username":"preflight","password":"preflight-heslo"}' http://127.0.0.1:28999/mikrotik/api/login | grep -q '"ok":true' || { echo "login selhal"; cat "$T/server.log"; exit 1; }
-for p in /api/whoami /api/state /api/stats /api/progress /api/settings /api/jobs /api/rules /api/users /api/busy /api/auto /api/wave; do
+for p in /api/whoami /api/state /api/stats /api/progress /api/settings /api/jobs /api/rules /api/users /api/busy /api/auto /api/wave /api/history; do
   code=$(curl -s -o "$T/out" -w '%{http_code}' -b "$J" "http://127.0.0.1:28999/mikrotik$p")
   [ "$code" = 200 ] || { echo "API $p → HTTP $code"; head -c 300 "$T/out"; echo; cat "$T/server.log"; exit 1; }
 done
@@ -27,6 +27,9 @@ ET=$(curl -s -D - -o /dev/null http://127.0.0.1:28999/mikrotik/app.js | tr -d '\
 curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $ET" http://127.0.0.1:28999/mikrotik/app.js | grep -q 304 || { echo "app.js s If-None-Match nevrací 304"; exit 1; }
 curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: W/"neplatny"' http://127.0.0.1:28999/mikrotik/app.js | grep -q 200 || { echo "app.js s cizím ETagem nevrací 200"; exit 1; }
 curl -s -b "$J" http://127.0.0.1:28999/mikrotik/api/devices | grep -q '^\[' || { echo "/api/devices nevrací pole"; exit 1; }
+curl -s -b "$J" http://127.0.0.1:28999/mikrotik/api/history | grep -q '"v":"1.1"' || { echo "/api/history nevrací seznam změn od první verze"; exit 1; }
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:28999/mikrotik/api/history | grep -q 401 || { echo "/api/history jde bez přihlášení"; exit 1; }
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:28999/mikrotik/zmeny | grep -q 200 || { echo "adresa /zmeny se nepodává"; exit 1; }
 curl -s -b "$J" http://127.0.0.1:28999/mikrotik/api/links | grep -q '"rows"' || { echo "/api/links nevrací rows"; exit 1; }
 curl -s -X PUT -b "$J" -H 'content-type: application/json' -d '{"min_uptime_min":11}' http://127.0.0.1:28999/mikrotik/api/settings/mine | grep -q '"min_uptime_min":11' || { echo "uložení nastavení selhalo"; exit 1; }
 grep -iE "error|TypeError|ReferenceError" "$T/server.log" | grep -v ExperimentalWarning && { echo "chyby v logu serveru"; exit 1; }
@@ -43,6 +46,7 @@ node tools/test-auto-mail.js > /dev/null 2>&1 || { echo "kontrola hlášení aut
 node tools/test-auto-published.js > /dev/null 2>&1 || { echo "kontrola zpoždění automatu od zveřejnění verze selhala (node tools/test-auto-published.js)"; exit 1; }
 node tools/test-auto-ui.js > /dev/null 2>&1 || { echo "kontrola stránky Automat selhala (node tools/test-auto-ui.js)"; exit 1; }
 node tools/test-load-sharing.js > /dev/null 2>&1 || { echo "kontrola dělení zátěže (strop, fronta kontrol, rozložený start) selhala (node tools/test-load-sharing.js)"; exit 1; }
+node tools/test-history.js || { echo "kontrola seznamu změn selhala"; exit 1; }
 node tools/test-ssh-retry.js || { echo "kontrola opakování SSH selhala"; exit 1; }
 node tools/test-vlan-mgmt.js || { echo "kontrola VLAN managementu selhala"; exit 1; }
 node tools/test-no-v7.js || { echo "kontrola seznamu hardware bez v7 selhala"; exit 1; }

@@ -37,10 +37,10 @@ const check = (name, ok, extra = '') => { console.log(`  ${name}: ${ok ? 'OK' : 
   // po přihlášení heslem (bez načtení stránky) musí loadState osvěžit i účet a vazbu na userdb (15.9.2026: zůstávaly z doby před přihlášením)
   check('loadState po přihlášení osvěží účet', (await run('window.__p = JSON.stringify((state.auth.user || {}).name || "")')) === JSON.stringify(USER), await run('window.__p = JSON.stringify(state.auth.user)'));
   // klíčové prvky, které musí v daném pohledu existovat
-  const expect = { devices: ['#vfilter', '#sort'], jobs: [], help: [], settings: ['#setf-mine'], admin: ['#setf', '#userlist', '#auditbox'] };
+  const expect = { devices: ['#vfilter', '#sort'], jobs: [], help: [], settings: ['#setf-mine'], admin: ['#setf', '#userlist', '#auditbox'], changes: ['#chgq', '#chglist'] };
   for (const pw of [true, false]) {
     for (const admin of [true, false]) {
-      for (const view of ['devices', 'jobs', 'help', 'settings', 'admin']) {
+      for (const view of ['devices', 'jobs', 'help', 'settings', 'admin', 'changes']) {
         if (view === 'admin' && !admin) continue;
         const before = errors.length;
         let err = '';
@@ -162,6 +162,17 @@ const check = (name, ok, extra = '') => { console.log(`  ${name}: ${ok ? 'OK' : 
       await run("const b = document.querySelector('.side .byline'); if (!/v1\\.999/.test(b.textContent || '')) throw new Error('chybí číslo verze: ' + b.textContent); window.__p = 1");
     } catch (e) { err = e && e.message || String(e); }
     check('Patička: autor a verze sestavení', !err && !errors.slice(before).length, [err, errors.slice(before).join('; ')].filter(Boolean).join(' | '));
+  }
+  // 20.12.2026: klik na číslo verze v patičce otevře seznam změn (pohled jako z menu, adresa /zmeny) — i řadovému uživateli
+  {
+    const before = errors.length; let err = '';
+    try {
+      await run("state.admin = false; state.view = 'devices'; state.changes = null; render(); window.__p = 1"); await sleep(300);
+      await run("const a = document.querySelector('.side .byline #bverlink'); if (!a) throw new Error('číslo verze není odkaz'); a.click(); window.__p = 1"); await sleep(1200);
+      await run("if (state.view !== 'changes') throw new Error('pohled se nepřepnul: ' + state.view); if (!/\\/zmeny$/.test(routePath())) throw new Error('adresa: ' + routePath()); const n = document.querySelectorAll('#chglist .chg').length; if (n < 100) throw new Error('v seznamu je jen ' + n + ' změn'); const bs = document.querySelectorAll('#chglist .chgh b'); if (bs[bs.length - 1].textContent !== 'v1.1') throw new Error('poslední není první verze: ' + bs[bs.length - 1].textContent); if (bs[0].textContent !== 'v' + state.changes.current) throw new Error('první není běžící verze: ' + bs[0].textContent); if (!document.querySelector('#chglist .chgday h2').textContent.trim()) throw new Error('chybí datum'); window.__p = 1");
+      await run("const q = document.querySelector('#chgq'); q.value = 'zzz-nic-takoveho'; q.oninput(); if (document.querySelectorAll('#chglist .chg').length) throw new Error('hledání nefiltruje'); q.value = ''; q.oninput(); state.changesTyped = 0; state.admin = true; window.__p = 1");
+    } catch (e) { err = e && e.message || String(e); }
+    check('Patička: klik na verzi otevře seznam změn', !err && !errors.slice(before).length, [err, errors.slice(before).join('; ')].filter(Boolean).join(' | '));
   }
   // 9.11.2026 (rychlost): výsledek skenu jednoho zařízení vymění jen jeho řádek (swapRow), obsluha tlačítek v novém řádku funguje, 60s tiker mění jen relativní časy
   {

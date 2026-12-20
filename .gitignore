@@ -5,3 +5,4 @@ data/
 deploy.env
 public/local.js
 BUILD
+CHANGES.json

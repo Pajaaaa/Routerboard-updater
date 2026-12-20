@@ -83,7 +83,7 @@ try { console.log('%cMikroTik upgrader%c © 2026 Pavel Vlček · hkfree.org', 'f
 function byline() {
   const b = (state.auth && state.auth.build) || {};
   const ver = b.version ? `v${b.version}${b.commit ? ` · ${b.commit}` : ''}` : '';
-  return `<div class="byline" title="${esc(b.full || '')}${b.origin ? ` · ${esc(b.origin)}` : ''}">© ${b.year || 2026} ${esc(b.author || 'Pavel Vlček')} · <a href="https://hkfree.org" target="_blank" rel="noopener">${esc(b.org || 'hkfree.org')}</a>${ver ? `<span class="bver">${esc(ver)}</span>` : ''}</div>`;
+  return `<div class="byline" title="${esc(b.full || '')}${b.origin ? ` · ${esc(b.origin)}` : ''}">© ${b.year || 2026} ${esc(b.author || 'Pavel Vlček')} · <a href="https://hkfree.org" target="_blank" rel="noopener">${esc(b.org || 'hkfree.org')}</a>${ver ? `<a class="bver" id="bverlink" href="zmeny" title="seznam změn nástroje od první verze">${esc(ver)} · změny</a>` : ''}</div>`;
 }
 const TRACK_LABEL = {
   'v7-stable': 'v7 stable — nejnovější stabilní',
@@ -125,7 +125,7 @@ let rendering = false, vfMemo = null; // vfInfo se během jednoho vykreslení vo
 // ---------- adresy pohledů (4.12.2026) ----------
 // Adresa říká, na co se koukám: /zarizeni, /zarizeni/1234 (detail), /upgrady, /upgrady/2081, /automat… → funguje obnovení stránky,
 // tlačítko zpět a odkaz jde poslat kolegovi nebo dát do e-mailu. Stav → adresa: syncUrl() po každém vykreslení; adresa → stav: applyRoute().
-const ROUTES = { devices: 'zarizeni', jobs: 'upgrady', auto: 'automat', links: 'spoje', help: 'napoveda', settings: 'nastaveni', admin: 'sprava', rbdb: 'rbdb' };
+const ROUTES = { devices: 'zarizeni', jobs: 'upgrady', auto: 'automat', links: 'spoje', help: 'napoveda', settings: 'nastaveni', admin: 'sprava', rbdb: 'rbdb', changes: 'zmeny' };
 const ROUTE_VIEW = Object.fromEntries(Object.entries(ROUTES).map(([v, r]) => [r, v]));
 let routing = false, routeReady = false;
 function routePath() {
@@ -214,6 +214,7 @@ function renderInner() {
   $('#logout').onclick = async () => { await api('/logout', { method: 'POST' }); resetAuto(); state.authed = false; routeReady = false; state.job = null; closeModal(); render(); };
   $('#refreshver').onclick = async () => { state.latest = { ...await api('/versions/refresh', { method: 'POST' }), floor: (state.latest || {}).floor }; toast('verze obnoveny'); render(); };
   document.querySelectorAll('#runnerpill [data-job]').forEach(el => el.onclick = () => openJob(+el.dataset.job));
+  const bv = $('#bverlink'); if (bv) bv.onclick = (e) => { e.preventDefault(); state.view = 'changes'; render(); window.scrollTo(0, 0); };
   const va = $('#viewas'); if (va) va.onclick = async (e) => { e.preventDefault(); try { await api('/view-as', { method: 'POST', body: { user: !state.auth.user.asUser } }); location.reload(); } catch (err) { toast(err.message); } };
   const cp = $('#chpw'); if (cp) cp.onclick = (e) => { e.preventDefault(); openModal({ type: 'password' }); };
   $('#advtoggle').onchange = (e) => { state.advanced = e.target.checked; try { localStorage.setItem('mtu_adv', state.advanced ? '1' : '0'); } catch {} render(); };
@@ -225,6 +226,7 @@ function renderInner() {
   else if (state.view === 'links') renderLinks(m);
   else if (state.view === 'auto' && state.autoAllowed) renderAuto(m);
   else if (state.view === 'rbdb' && state.admin) renderRbdb(m);
+  else if (state.view === 'changes') renderChanges(m);
   else renderSettings(m);
   m.insertAdjacentHTML('afterbegin', statsStrip());
   renderModal();
@@ -879,6 +881,38 @@ function rbdbAfterImport(st) {
   if (!list.length) return toast('natažení z RB-DB doběhlo, ale žádné z vybraných zařízení se nepodařilo založit (bez loginu, nedostupné nebo není RouterOS) — podrobnosti ve výpisu natažení', true);
   toast(`natažení z RB-DB hotové — otevírám upgrade pro ${list.length} zařízení`);
   openModal({ type: 'newjob', ids: list });
+}
+/** Seznam změn nástroje od první verze (klik na číslo verze v patičce): verze = pořadí commitu, datum, nadpis a odrážky z popisu */
+function changesHtml() {
+  const c = state.changes; if (!c) return '<div class="hint">načítám…</div>';
+  const q = (state.changesQ || '').trim().toLowerCase();
+  const rows = q ? c.list.filter(x => (`v${x.v} ${x.title} ${(x.lines || []).join(' ')} ${x.commit}`).toLowerCase().includes(q)) : c.list;
+  if (!rows.length) return '<div class="hint">nic nenalezeno</div>';
+  const day = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
+  const tm = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }); };
+  let out = '', last = null, open = false;
+  for (const x of rows) {
+    const dd = day(x.date);
+    if (dd !== last) { if (open) out += '</div>'; out += `<div class="panel chgday"><h2>${esc(dd)}</h2>`; open = true; last = dd; }
+    out += `<div class="chg${x.v === c.current ? ' cur' : ''}"><div class="chgh"><b>v${esc(x.v)}</b><span class="muted">${esc(tm(x.date))}</span>${x.v === c.current ? '<span class="chip">běží teď</span>' : ''}</div><div class="chgb"><div class="chgt">${esc(x.title)}</div>${(x.lines || []).length ? `<ul>${x.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}</div></div>`;
+  }
+  return out + (open ? '</div>' : '');
+}
+function changesCount() { const c = state.changes; if (!c) return ''; const first = c.list.length ? new Date(c.list[c.list.length - 1].date) : null; return `${c.list.length} změn${first && !isNaN(first) ? ` od ${first.toLocaleDateString('cs-CZ')}` : ''}, nejnovější nahoře`; }
+function renderChanges(m) {
+  m.innerHTML = `<h1>Seznam změn</h1>
+  <div class="toolbar"><input id="chgq" type="search" placeholder="hledat ve změnách…" value="${esc(state.changesQ || '')}" style="max-width:320px"><span class="hint" id="chgcount">${esc(changesCount())}</span></div>
+  <div id="chglist">${changesHtml()}</div>`;
+  const q = $('#chgq');
+  q.oninput = () => { state.changesQ = q.value; state.changesTyped = Date.now(); $('#chglist').innerHTML = changesHtml(); };
+  if (Date.now() - (state.changesTyped || 0) < 20000) { try { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } catch {} } // překreslení od serveru nevezme psaní z ruky
+  // načíst jednou; po nasazení nové verze (jiné číslo v patičce) znovu
+  const cur = ((state.auth && state.auth.build) || {}).version || '';
+  if ((!state.changes || state.changes.current !== cur) && !state.changesLoading) {
+    state.changesLoading = true;
+    api('/history').then(r => { state.changes = { current: r.current || cur, list: r.list || [] }; }).catch(e => { toast(`seznam změn: ${e.message}`, true); state.changes = state.changes || { current: cur, list: [] }; })
+      .finally(() => { state.changesLoading = false; const l = $('#chglist'), n = $('#chgcount'); if (l && state.view === 'changes') { l.innerHTML = changesHtml(); if (n) n.textContent = changesCount(); updatePageNav(); } });
+  }
 }
 function renderHelp(m) {
   m.innerHTML = `<h1>Nápověda</h1>

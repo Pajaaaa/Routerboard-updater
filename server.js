@@ -14,6 +14,7 @@ const cfg = require('./lib/config');
 const db = require('./lib/db');
 const { encrypt, decrypt, makeSession, checkSession, hashPassword, verifyPassword } = require('./lib/crypto');
 const V = require('./lib/versions');
+const history = require('./lib/history'); // seznam změn nástroje (z gitu / CHANGES.json od nasazení)
 // připnuté cílové verze kanálů → cíl kampaně se novým vydáním MikroTiku sám neposune. Společné připnutí (správce) je spodní mez;
 // uživatel si ve svém nastavení smí zvolit jen vyšší verzi (níž ne, ani kdyby ji měl uloženou z dřívějška) — scope = id vlastníka
 // nebo jeho už načtené nastavení; bez scope společné nastavení.
@@ -644,6 +645,8 @@ async function api(req, res, method, p, url) {
   // cílové verze pro přihlášeného (jeho připnutí nad společným) + společné připnutí jako spodní mez pro nastavení
   if (method === 'GET' && p === '/api/versions') return send(res, 200, { ...V.getLatest(req.user.id), floor: pinsFor(null), min: minsFor() });
   if (method === 'GET' && seg[0] === 'changelog' && seg[1]) return send(res, 200, await V.getChangelog(seg[1]));
+  // seznam změn nástroje od první verze (20.12.2026) — pro všechny přihlášené, otevírá se klikem na číslo verze v patičce
+  if (method === 'GET' && p === '/api/history') return send(res, 200, { current: build.version, list: history.list() });
   // statistika celé sítě (jen počty, bez cizích detailů) — proužek nahoře pro všechny
   if (method === 'GET' && p === '/api/stats') return send(res, 200, networkStats());
   if (method === 'GET' && p === '/api/progress') return send(res, 200, await networkProgress());
@@ -1346,7 +1349,7 @@ const frameCache = new Map();
 function sseFrame(e2) { let s = frameCache.get(e2); if (!s) { if (frameCache.size > 64) frameCache.clear(); s = `data: ${JSON.stringify(e2)}\n\n`; frameCache.set(e2, s); } return s; }
 
 // ---------- server ----------
-const APP_ROUTE = /^\/(zarizeni|upgrady|automat|spoje|napoveda|nastaveni|sprava|rbdb)(\/\d+)?\/?$/;
+const APP_ROUTE = /^\/(zarizeni|upgrady|automat|spoje|napoveda|nastaveni|sprava|rbdb|zmeny)(\/\d+)?\/?$/;
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
