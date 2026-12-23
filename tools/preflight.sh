@@ -8,6 +8,8 @@ for f in server.js lib/*.js public/app.js tools/*.js; do node --check "$f"; done
 bash -n deploy.sh; bash -n tools/preflight.sh
 echo "2/3 start serveru nanečisto"
 T=$(mktemp -d); trap 'rm -rf "$T"; [ -n "$SP" ] && kill $SP 2>/dev/null; true' EXIT
+# dočasné složky testů (mtu-*) vznikají uvnitř $T, takže je úklid výše smaže taky
+mkdir "$T/tmp"; export TMPDIR="$T/tmp"
 PORT=28999 DATA_DIR="$T" MTU_PASSWORD=preflight-heslo MTU_ADMIN_USER=preflight MTU_SECRET=preflight-secret-1234567890 MTU_SCAN_HOURS=0 \
   node server.js > "$T/server.log" 2>&1 & SP=$!
 for i in $(seq 1 40); do curl -s -o /dev/null http://127.0.0.1:28999/mikrotik/ && break; sleep 0.25; done
